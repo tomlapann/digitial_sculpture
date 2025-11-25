@@ -28,6 +28,7 @@ class MorphNode(BaseNode):
         strength = dpg.get_value(self.iter_id)
         
         kernel = np.ones((3,3), np.uint8)
+        # Convert float (0.0-1.0) to int (0-255) for OpenCV
         img_uint8 = (input_image * 255).astype(np.uint8)
 
         if mode == "Dilate (Expand)":
@@ -60,10 +61,7 @@ class AutoThresholdNode(BaseNode):
     def process(self, input_image):
         if input_image is None: return None
         
-        # 1. ANALYZE SCENE
         avg_brightness = np.mean(input_image)
-        
-        # 2. CALCULATE LIMIT
         bias = dpg.get_value(self.bias_id)
         limit = avg_brightness + bias
         
@@ -71,14 +69,50 @@ class AutoThresholdNode(BaseNode):
             dpg.set_value(self.node_id + "_info", f"Auto-Limit: {limit:.2f}")
         except: pass
 
-        # 3. APPLY THRESHOLD
-        # Check if RGB (3 channels) or Grayscale (2 channels)
         if len(input_image.shape) == 3:
             grayscale = np.mean(input_image, axis=2)
         else:
             grayscale = input_image
         
         mask = (grayscale > limit).astype(np.float32)
-        
-        # Return as 3-channel RGB for consistency
         return np.dstack((mask, mask, mask))
+
+# --- TOOL 3: TIME FEEDBACK (The Ghost Node) ---
+class TimeFeedbackNode(BaseNode):
+    def build_ui(self):
+        self.input_id = dpg.generate_uuid()
+        self.output_id = dpg.generate_uuid()
+        self.factor_id = dpg.generate_uuid()
+        self.reset_id = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Video Stream")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Ghosting Amount")
+            dpg.add_slider_float(default_value=0.5, max_value=0.99, width=120, tag=self.factor_id)
+            dpg.add_button(label="Reset Memory", callback=self.reset_memory, tag=self.reset_id)
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Smoothed Out")
+
+        self.last_frame = None
+
+    def reset_memory(self):
+        self.last_frame = None
+
+    def process(self, input_image):
+        if input_image is None: return None
+        
+        ghost_factor = dpg.get_value(self.factor_id)
+        
+        # Initialize if empty or size changed
+        if self.last_frame is None or self.last_frame.shape != input_image.shape:
+            self.last_frame = input_image
+            return input_image
+        
+        # Blend: New = (Input * (1-F)) + (Old * F)
+        blended = (input_image * (1.0 - ghost_factor)) + (self.last_frame * ghost_factor)
+        
+        self.last_frame = blended
+        return blended
