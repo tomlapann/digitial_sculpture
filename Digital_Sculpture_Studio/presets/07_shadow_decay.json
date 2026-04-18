@@ -1,0 +1,63 @@
+{
+    "_description": "Shadow Decay Ghost — slow-burn accumulation of the raw shadow image. Long memory (high decay) lets the shadow trail linger. Good for showing the ghost of shadow positions over the full day.",
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [20, 20],
+            "label": "Shadow Sequence",
+            "values": {
+                "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/bedroom shadow/data shadow averaged/",
+                "Index": 0,
+                "PLAY": false,
+                "Loop": true,
+                "Start": 0,
+                "End": 1617,
+                "Step": 1
+            }
+        },
+        {
+            "type": "BilateralFilterNode",
+            "pos": [260, 20],
+            "label": "Bilateral Filter",
+            "values": {
+                "Diameter": 9,
+                "Sigma Color": 60.0,
+                "Sigma Space": 60.0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "DecayAccumulatorNode",
+            "pos": [480, 20],
+            "label": "Decay Accumulator",
+            "values": {
+                "Decay Factor": 0.96,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [700, 20],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 0.5
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [700, 220],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "shadow_decay",
+                "JPG Quality": 95,
+                "Batch Enabled": true
+            }
+        }
+    ],
+    "links": [
+        {"source_node": 0, "source_pin": 0, "target_node": 1, "target_pin": 0},
+        {"source_node": 1, "source_pin": 3, "target_node": 2, "target_pin": 0},
+        {"source_node": 2, "source_pin": 3, "target_node": 3, "target_pin": 0},
+        {"source_node": 2, "source_pin": 3, "target_node": 4, "target_pin": 0}
+    ]
+}

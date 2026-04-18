@@ -1,0 +1,90 @@
+{
+    "_description": "Shadow Edge Painter — edges of dark moving shadows accumulated over time. Shadows are dark-on-light so blur is heavier and threshold is tuned low. Builds a dense edge map of all shadow positions.",
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [20, 20],
+            "label": "Shadow Sequence",
+            "values": {
+                "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/bedroom shadow/data shadow averaged/",
+                "Index": 0,
+                "PLAY": false,
+                "Loop": true,
+                "Start": 0,
+                "End": 1617,
+                "Step": 1
+            }
+        },
+        {
+            "type": "EdgeFinderNode",
+            "pos": [260, 20],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Laplacian (Roughness)",
+                "Val 1": 255,
+                "Val 2": 80,
+                "Pre-Blur Passes": 6,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [480, 20],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Dilate (Expand)",
+                "Strength": 1,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MaxAccumulatorNode",
+            "pos": [700, 20],
+            "label": "Max Accumulator",
+            "values": {
+                "Add Factor": 0.3,
+                "Sub Factor": 0.75,
+                "Gamma": 1.2,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeMagAccumulatorNode",
+            "pos": [920, 20],
+            "label": "Edge Accumulator",
+            "values": {
+                "Threshold": 0.15,
+                "Edge Boost": 6.0,
+                "Add Factor": 0.1,
+                "Sub Factor": 0.65,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [700, 220],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 0.5
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [1140, 20],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "shadow_edge_painter",
+                "JPG Quality": 95,
+                "Batch Enabled": true
+            }
+        }
+    ],
+    "links": [
+        {"source_node": 0, "source_pin": 0, "target_node": 1, "target_pin": 0},
+        {"source_node": 1, "source_pin": 3, "target_node": 2, "target_pin": 0},
+        {"source_node": 2, "source_pin": 3, "target_node": 3, "target_pin": 0},
+        {"source_node": 3, "source_pin": 3, "target_node": 4, "target_pin": 0},
+        {"source_node": 4, "source_pin": 3, "target_node": 5, "target_pin": 0},
+        {"source_node": 4, "source_pin": 3, "target_node": 6, "target_pin": 0}
+    ]
+}

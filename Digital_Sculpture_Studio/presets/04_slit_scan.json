@@ -1,0 +1,93 @@
+{
+    "_description": "Slit Scan — time panorama from your best session. Samples a horizontal slice from each frame and stacks them into a scrolling composite. Color-coded by time. Set Sample Y to the most interesting row in your footage.",
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [20, 20],
+            "label": "Img Sequence",
+            "values": {
+                "Index": 0,
+                "PLAY": false,
+                "Loop": true,
+                "Start": 0,
+                "End": 100,
+                "Step": 1
+            }
+        },
+        {
+            "type": "EdgeFinderNode",
+            "pos": [260, 20],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Laplacian (Roughness)",
+                "Val 1": 245,
+                "Val 2": 156,
+                "Pre-Blur Passes": 5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "TemporalColorMapNode",
+            "pos": [480, 20],
+            "label": "Temporal Color Map",
+            "values": {
+                "Buffer Size": 20,
+                "Blend Mode": "Max (Lightest wins)",
+                "R##e": 0.0,
+                "G##e": 0.2,
+                "B##e": 0.115,
+                "R##l": 1.0,
+                "G##l": 0.2,
+                "B##l": 0.0
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [700, 20],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Dilate (Expand)",
+                "Strength": 8,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "SequentialStitchNode",
+            "pos": [920, 20],
+            "label": "Sequential Stitch",
+            "values": {
+                "Sample Y": 0,
+                "Section Height": 72,
+                "Overlap": 49,
+                "Canvas Height": 3548,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [1140, 20],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 0.5
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [1140, 220],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "slit_scan",
+                "JPG Quality": 95,
+                "Batch Enabled": true
+            }
+        }
+    ],
+    "links": [
+        {"source_node": 0, "source_pin": 0, "target_node": 1, "target_pin": 0},
+        {"source_node": 1, "source_pin": 3, "target_node": 2, "target_pin": 0},
+        {"source_node": 2, "source_pin": 2, "target_node": 3, "target_pin": 0},
+        {"source_node": 3, "source_pin": 3, "target_node": 4, "target_pin": 0},
+        {"source_node": 4, "source_pin": 3, "target_node": 5, "target_pin": 0},
+        {"source_node": 4, "source_pin": 3, "target_node": 6, "target_pin": 0}
+    ]
+}

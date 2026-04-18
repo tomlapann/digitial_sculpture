@@ -1,0 +1,217 @@
+{
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [
+                11,
+                156
+            ],
+            "label": "Img Sequence",
+            "values": {
+                "Index": 11,
+                "PLAY": true,
+                "Loop": true,
+                "Start": 0,
+                "End": 535,
+                "Step": 1
+            }
+        },
+        {
+            "type": "CropNode",
+            "pos": [
+                242,
+                30
+            ],
+            "label": "Crop Tool",
+            "values": {
+                "Left (X)": 0.12800000607967377,
+                "Top (Y)": 0.29100000858306885,
+                "Width": 1.0,
+                "Height": 0.5230000019073486,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "BilateralFilterNode",
+            "pos": [
+                244,
+                250
+            ],
+            "label": "Bilateral Filter",
+            "values": {
+                "Diameter": 25,
+                "Sigma Color": 200.0,
+                "Sigma Space": 200.0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [
+                1617,
+                322
+            ],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 1.2269999980926514
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [
+                249,
+                452
+            ],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Dilate (Expand)",
+                "Strength": 7,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [
+                255,
+                611
+            ],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Erode (Shrink)",
+                "Strength": 6,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "TimeFeedbackNode",
+            "pos": [
+                448,
+                695
+            ],
+            "label": "Time Ghost",
+            "values": {
+                "Ghost Frames": 15,
+                "Freeze Trail": false,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "GroupedBlendNode",
+            "pos": [
+                726,
+                789
+            ],
+            "label": "Rolling Average",
+            "values": {
+                "Window Size": 5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeScrollNode",
+            "pos": [
+                1019,
+                770
+            ],
+            "label": "Edge Scroll",
+            "values": {
+                "Blur Radius": 10,
+                "Edge Blend": 0.8730000257492065,
+                "Non-Edge Blend": 0.0,
+                "Decay": 0.9980000257492065,
+                "Max Scroll (px)": 1,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [
+                1382,
+                793
+            ],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "coolcombo10",
+                "JPG Quality": 95,
+                "Batch Enabled": true
+            }
+        },
+        {
+            "type": "EdgeMagAccumulatorNode",
+            "pos": [
+                1326,
+                494
+            ],
+            "label": "Edge Accumulator",
+            "values": {
+                "Threshold": 0.6269999742507935,
+                "Edge Boost": 20.0,
+                "Add Factor": 1.0,
+                "Sub Factor": 0.9760000109672546,
+                "Bypass": false
+            }
+        }
+    ],
+    "links": [
+        {
+            "source_node": 0,
+            "source_pin": 0,
+            "target_node": 1,
+            "target_pin": 0
+        },
+        {
+            "source_node": 1,
+            "source_pin": 3,
+            "target_node": 2,
+            "target_pin": 0
+        },
+        {
+            "source_node": 2,
+            "source_pin": 3,
+            "target_node": 4,
+            "target_pin": 0
+        },
+        {
+            "source_node": 4,
+            "source_pin": 3,
+            "target_node": 5,
+            "target_pin": 0
+        },
+        {
+            "source_node": 5,
+            "source_pin": 3,
+            "target_node": 6,
+            "target_pin": 0
+        },
+        {
+            "source_node": 6,
+            "source_pin": 3,
+            "target_node": 7,
+            "target_pin": 0
+        },
+        {
+            "source_node": 7,
+            "source_pin": 3,
+            "target_node": 8,
+            "target_pin": 0
+        },
+        {
+            "source_node": 8,
+            "source_pin": 3,
+            "target_node": 10,
+            "target_pin": 0
+        },
+        {
+            "source_node": 10,
+            "source_pin": 3,
+            "target_node": 3,
+            "target_pin": 0
+        },
+        {
+            "source_node": 10,
+            "source_pin": 3,
+            "target_node": 9,
+            "target_pin": 0
+        }
+    ]
+}

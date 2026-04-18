@@ -1,0 +1,100 @@
+{
+    "_description": "Edge Painter — your core proven chain. Laplacian edges → Distance Field → Max Accumulator → Edge Mag Accumulator. Load, Browse to your folder, Reset accumulators, run batch.",
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [20, 20],
+            "label": "Img Sequence",
+            "values": {
+                "Index": 0,
+                "PLAY": false,
+                "Loop": true,
+                "Start": 0,
+                "End": 100,
+                "Step": 1
+            }
+        },
+        {
+            "type": "EdgeFinderNode",
+            "pos": [260, 20],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Laplacian (Roughness)",
+                "Val 1": 255,
+                "Val 2": 207,
+                "Pre-Blur Passes": 5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [480, 20],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Dilate (Expand)",
+                "Strength": 1,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "DistanceFieldNode",
+            "pos": [480, 160],
+            "label": "Distance Field",
+            "values": {
+                "Threshold": 0.038,
+                "Normalize": true,
+                "Invert": false
+            }
+        },
+        {
+            "type": "MaxAccumulatorNode",
+            "pos": [700, 20],
+            "label": "Max Accumulator",
+            "values": {
+                "Add Factor": 0.374,
+                "Sub Factor": 0.722,
+                "Gamma": 1.15,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeMagAccumulatorNode",
+            "pos": [920, 20],
+            "label": "Edge Accumulator",
+            "values": {
+                "Threshold": 0.2,
+                "Edge Boost": 7.0,
+                "Add Factor": 0.1,
+                "Sub Factor": 0.7,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [700, 220],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 1.0
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [1140, 20],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "edge_painter",
+                "JPG Quality": 95,
+                "Batch Enabled": true
+            }
+        }
+    ],
+    "links": [
+        {"source_node": 0, "source_pin": 0, "target_node": 1, "target_pin": 0},
+        {"source_node": 1, "source_pin": 3, "target_node": 2, "target_pin": 0},
+        {"source_node": 2, "source_pin": 3, "target_node": 3, "target_pin": 0},
+        {"source_node": 3, "source_pin": 2, "target_node": 4, "target_pin": 0},
+        {"source_node": 4, "source_pin": 3, "target_node": 5, "target_pin": 0},
+        {"source_node": 5, "source_pin": 3, "target_node": 6, "target_pin": 0},
+        {"source_node": 5, "source_pin": 3, "target_node": 7, "target_pin": 0}
+    ]
+}

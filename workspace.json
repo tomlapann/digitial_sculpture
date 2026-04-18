@@ -1,0 +1,109 @@
+{
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [
+                229,
+                30
+            ],
+            "label": "Img Sequence",
+            "values": {
+                "Index": 1558
+            }
+        },
+        {
+            "type": "StudioHubNode",
+            "pos": [
+                741,
+                99
+            ],
+            "label": "Studio Hub",
+            "values": {
+                "Zoom": 1.0,
+                "Name": "result_01",
+                "JPG Quality": 95,
+                "Start": 0,
+                "End": 100,
+                "Step": 1
+            }
+        },
+        {
+            "type": "TimeFeedbackNode",
+            "pos": [
+                68,
+                286
+            ],
+            "label": "Time Ghost",
+            "values": {
+                "Freeze Trail": false,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeFinderNode",
+            "pos": [
+                467,
+                92
+            ],
+            "label": "Edge Engine",
+            "values": {
+                "Val 1": 58,
+                "Val 2": 22,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [
+                459,
+                265
+            ],
+            "label": "Vision Tool",
+            "values": {
+                "Strength": 5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeMagAccumulatorNode",
+            "pos": [
+                427,
+                438
+            ],
+            "label": "Edge Accumulator",
+            "values": {
+                "Threshold": 0.2939999997615814,
+                "Edge Boost": 13.666999816894531,
+                "Add Factor": 0.8169999718666077,
+                "Sub Factor": 0.23800000548362732,
+                "Bypass": false
+            }
+        }
+    ],
+    "links": [
+        {
+            "source_node": 0,
+            "source_pin": 0,
+            "target_node": 3,
+            "target_pin": 0
+        },
+        {
+            "source_node": 3,
+            "source_pin": 3,
+            "target_node": 4,
+            "target_pin": 0
+        },
+        {
+            "source_node": 4,
+            "source_pin": 3,
+            "target_node": 5,
+            "target_pin": 0
+        },
+        {
+            "source_node": 5,
+            "source_pin": 3,
+            "target_node": 1,
+            "target_pin": 0
+        }
+    ]
+}

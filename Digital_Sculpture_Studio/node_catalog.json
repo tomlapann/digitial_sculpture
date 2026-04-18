@@ -1,0 +1,649 @@
+{
+  "_meta": {
+    "description": "Digital Sculpture Studio — complete node catalog for headless parameter sweeping",
+    "format": "Each node lists inputs (connection pins), params (interactive controls), and outputs (connection pins). Param ranges are what the UI enforces. All image data flows as float32 numpy arrays normalized 0.0–1.0.",
+    "image_type": "float32 numpy array, shape (H, W, 3), values 0.0–1.0",
+    "geometry_type": "float32 numpy array, shape (N, 3) XYZ or (N, 6) XYZ+RGB"
+  },
+
+  "categories": {
+
+    "Inputs": {
+
+      "ImageSequenceNode": {
+        "description": "Loads a folder of JPG/PNG images as a numbered sequence. Supports play, loop, batch, and parameter-stepping on each loop completion.",
+        "inputs": [],
+        "params": [
+          {"label": "Index",                  "type": "slider_int",   "min": 0,    "max": "len(files)-1", "default": 0,    "note": "current frame index"},
+          {"label": "PLAY",                   "type": "checkbox",     "default": false},
+          {"label": "Playback Rate",          "type": "combo",        "options": ["0.5 / sec  (slow)", "1 / sec", "2 / sec", "5 / sec", "10 / sec  (fast)", "MAX (every frame)"], "default": "1 / sec"},
+          {"label": "Loop",                   "type": "checkbox",     "default": true},
+          {"label": "Reset Accumulators on Loop", "type": "checkbox", "default": false},
+          {"label": "Loop Count (0=inf)",     "type": "slider_int",   "min": 0,    "max": 20,    "default": 0,   "note": "0 = loop forever"},
+          {"label": "Step Param on Loop",     "type": "checkbox",     "default": false,  "note": "enable the section below"},
+          {"label": "Node",                   "type": "input_text",   "note": "label of node whose param to step"},
+          {"label": "Param",                  "type": "input_text",   "note": "label of the slider/param to step"},
+          {"label": "Start",                  "type": "input_float",  "default": 0.0},
+          {"label": "Step",                   "type": "input_float",  "default": 0.05}
+        ],
+        "outputs": [
+          {"label": "Image Sequence Out", "type": "image"}
+        ]
+      },
+
+      "VideoLoaderNode": {
+        "description": "Loads a video file (MP4, MOV, AVI) and feeds frames into the pipeline with play/scrub controls and batch support.",
+        "inputs": [],
+        "params": [
+          {"label": "Video Source", "type": "input_text",  "default": "my_video.mp4"},
+          {"label": "Frame",        "type": "slider_int",  "min": 0, "max": "total_frames-1", "default": 0},
+          {"label": "PLAY VIDEO",   "type": "checkbox",    "default": false},
+          {"label": "Mode",         "type": "combo",       "options": ["Single Frame Test", "Batch Processing"], "default": "Single Frame Test"},
+          {"label": "Start Frame",  "type": "input_int",   "min": 0, "default": 0},
+          {"label": "End Frame",    "type": "input_int",   "min": 0, "default": 100},
+          {"label": "Step",         "type": "input_int",   "min": 1, "default": 1}
+        ],
+        "outputs": [
+          {"label": "Image Stream Out", "type": "image"}
+        ]
+      },
+
+      "PatternGenNode": {
+        "description": "Generates a 100×100 test pattern with diagonal gradient (R), sawtooth stripes (G), and random noise (B). Useful for wiring up and testing nodes without a real image.",
+        "inputs": [],
+        "params": [],
+        "outputs": [
+          {"label": "Image Data Out", "type": "image", "note": "100x100 RGB"}
+        ]
+      }
+    },
+
+    "Processors_Vision": {
+
+      "MorphNode": {
+        "description": "Grows or shrinks bright regions (dilate/erode) or applies Gaussian blur.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Mode",     "type": "combo",        "options": ["Dilate (Expand)", "Erode (Shrink)", "Blur"], "default": "Dilate (Expand)"},
+          {"label": "Strength", "type": "slider_int",   "min": 1, "max": 30, "default": 1},
+          {"label": "Bypass",   "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Modified Out", "type": "image"}]
+      },
+
+      "AutoThresholdNode": {
+        "description": "Converts a grayscale image to a hard black-and-white mask using auto (mean-based) or manual threshold.",
+        "inputs": [{"label": "Raw Image", "type": "image"}],
+        "params": [
+          {"label": "Mode",        "type": "combo",        "options": ["Auto (mean-based)", "Hard Cutoff"], "default": "Auto (mean-based)"},
+          {"label": "Bias Offset", "type": "slider_float", "min": -0.5, "max": 0.5,  "default": 0.0,  "note": "shifts the auto threshold up or down"},
+          {"label": "Cutoff",      "type": "slider_float", "min": 0.0,  "max": 1.0,  "default": 0.5,  "note": "used only in Hard Cutoff mode"},
+          {"label": "Bypass",      "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Corrected Mask", "type": "image"}]
+      },
+
+      "EdgeFinderNode": {
+        "description": "Detects edges using various algorithms: Canny (clean lines), Sobel (gradients), Laplacian, morphological gradient, neighbor vote, or median blur.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Mode",           "type": "combo",       "options": ["Canny (Clean Lines)", "Sobel (Gradients)", "Laplacian (Roughness)", "Morph Gradient (Outline)", "Neighbor Vote", "Median Blur (Despeckle)"], "default": "Canny (Clean Lines)"},
+          {"label": "Val 1 / Threshold", "type": "slider_int", "min": 0, "max": 255, "default": 100, "note": "Canny lower threshold or Sobel kernel size"},
+          {"label": "Val 2 / Min Votes", "type": "slider_int", "min": 0, "max": 255, "default": 2,   "note": "Canny upper threshold or neighbor vote count"},
+          {"label": "Pre-Blur Passes",   "type": "slider_int", "min": 0, "max": 5,   "default": 0},
+          {"label": "Bypass",            "type": "checkbox",   "default": false}
+        ],
+        "outputs": [{"label": "Edges Out", "type": "image"}]
+      },
+
+      "LevelsNode": {
+        "description": "Manual black point, white point, and gamma — like Photoshop Levels for stretching tonal range.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Black Point", "type": "slider_float", "min": 0.0, "max": 1.0, "default": 0.0},
+          {"label": "White Point", "type": "slider_float", "min": 0.0, "max": 1.0, "default": 1.0},
+          {"label": "Gamma",       "type": "slider_float", "min": 0.1, "max": 4.0, "default": 1.0},
+          {"label": "Bypass",      "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Adjusted Out", "type": "image"}]
+      },
+
+      "InvertNode": {
+        "description": "Flips every pixel: bright becomes dark, dark becomes bright (1.0 - image).",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Bypass", "type": "checkbox", "default": false}
+        ],
+        "outputs": [{"label": "Inverted Out", "type": "image"}]
+      },
+
+      "CropNode": {
+        "description": "Cuts a rectangular region from the image using normalized 0.0–1.0 coordinates.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Left (X)",  "type": "slider_float", "min": 0.0, "max": 1.0, "default": 0.0},
+          {"label": "Top (Y)",   "type": "slider_float", "min": 0.0, "max": 1.0, "default": 0.0},
+          {"label": "Width",     "type": "slider_float", "min": 0.0, "max": 1.0, "default": 1.0},
+          {"label": "Height",    "type": "slider_float", "min": 0.0, "max": 1.0, "default": 1.0},
+          {"label": "Bypass",    "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Cropped Out", "type": "image"}]
+      },
+
+      "TimeFeedbackNode": {
+        "description": "Blends each incoming frame with fading memory of recent frames, creating motion trails and ghosting.",
+        "inputs": [{"label": "Video Stream", "type": "image"}],
+        "params": [
+          {"label": "Ghost Frames",  "type": "slider_int", "min": 0, "max": 15, "default": 3},
+          {"label": "Freeze Trail",  "type": "checkbox",   "default": false},
+          {"label": "Reset Memory",  "type": "button"},
+          {"label": "Bypass",        "type": "checkbox",   "default": false}
+        ],
+        "outputs": [{"label": "Smoothed Out", "type": "image"}]
+      },
+
+      "BilateralFilterNode": {
+        "description": "Smooths noise while preserving edges using spatial + color-similarity weighting.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Diameter",    "type": "slider_int",   "min": 1,   "max": 25,    "default": 7},
+          {"label": "Sigma Color", "type": "slider_float", "min": 1.0, "max": 200.0, "default": 50.0},
+          {"label": "Sigma Space", "type": "slider_float", "min": 1.0, "max": 200.0, "default": 50.0},
+          {"label": "Bypass",      "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Filtered Out", "type": "image"}]
+      },
+
+      "BlobDetectorNode": {
+        "description": "Finds circular blobs (spots, bubbles) using OpenCV's SimpleBlobDetector and draws annotated circles.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Min Radius",     "type": "slider_int",   "min": 1,   "max": 200, "default": 5},
+          {"label": "Max Radius",     "type": "slider_int",   "min": 2,   "max": 500, "default": 50},
+          {"label": "Min Brightness", "type": "slider_float", "min": 0.0, "max": 1.0, "default": 0.3}
+        ],
+        "outputs": [{"label": "Annotated Out", "type": "image"}]
+      },
+
+      "ContourBlobNode": {
+        "description": "Finds connected bright regions by tracing contours; marks centroids. Works with hollow rings and irregular shapes.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Normalize (fix shifting brightness)", "type": "checkbox",     "default": true},
+          {"label": "Threshold",                           "type": "slider_float", "min": 0.0, "max": 1.0, "default": 0.2},
+          {"label": "Auto Threshold (Otsu)",               "type": "checkbox",     "default": false},
+          {"label": "Stabilize Frames",                    "type": "slider_int",   "min": 0, "max": 8, "default": 0},
+          {"label": "Min Area",                            "type": "input_int",    "min": 1, "default": 200, "note": "pixels"},
+          {"label": "Max Area",                            "type": "input_int",    "min": 1, "default": 80000, "note": "pixels"},
+          {"label": "Draw Mode",                           "type": "combo",        "options": ["Contours + Centroids", "Centroids Only", "Contours Only"], "default": "Contours + Centroids"},
+          {"label": "Dot Size",                            "type": "slider_int",   "min": 1, "max": 20, "default": 4},
+          {"label": "Bypass",                              "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Annotated Out", "type": "image"}]
+      },
+
+      "DistanceFieldNode": {
+        "description": "Converts a binary mask into a distance-field gradient where brightness = distance from nearest edge. Creates smooth dome-shaped surfaces.",
+        "inputs": [{"label": "Mask In (B&W)", "type": "image"}],
+        "params": [
+          {"label": "Threshold", "type": "slider_float", "min": 0.0, "max": 1.0, "default": 0.1},
+          {"label": "Normalize", "type": "checkbox",     "default": true},
+          {"label": "Invert",    "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Distance Field Out", "type": "image"}]
+      },
+
+      "DownsampleNode": {
+        "description": "Shrinks the image for fast tuning (1/2, 1/4, 1/8). Bypass to switch to full resolution without rewiring the graph.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Scale",  "type": "combo",    "options": ["1/2", "1/4", "1/8"], "default": "1/4"},
+          {"label": "Bypass", "type": "checkbox", "default": false}
+        ],
+        "outputs": [{"label": "Downsampled Out", "type": "image"}]
+      },
+
+      "UpscaleNode": {
+        "description": "Enlarges image using Lanczos resampling (sharp, no hallucination) at 2×, 3×, or 4×.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Scale",  "type": "combo",    "options": ["2x", "3x", "4x"], "default": "2x"},
+          {"label": "Bypass", "type": "checkbox", "default": false}
+        ],
+        "outputs": [{"label": "Upscaled Out", "type": "image"}]
+      }
+    },
+
+    "Processors_Compositing": {
+
+      "EdgeMagAccumulatorNode": {
+        "description": "Accumulates frames into a composite weighted by brightness and Sobel edge strength. High-edge pixels burn in faster, low-edge pixels fade.",
+        "is_accumulator": true,
+        "note": "Only accumulates when BaseNode._advancing is True (real playback/batch, not slider drags).",
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Threshold",          "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.2,  "note": "edge pixel cutoff"},
+          {"label": "Edge Boost",         "type": "slider_float", "min": 1.0, "max": 20.0, "default": 7.0,  "note": "multiplier on edge-pixel blend weight"},
+          {"label": "Add Factor",         "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.1,  "note": "how fast edges burn in"},
+          {"label": "Sub Factor",         "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.7,  "note": "how fast non-edges fade"},
+          {"label": "Reset Accumulator",  "type": "button"},
+          {"label": "Bypass",             "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Composite Out", "type": "image"}]
+      },
+
+      "DecayAccumulatorNode": {
+        "description": "Blends a sequence of frames using exponential decay. Frames gradually burn in from black (or white), old contributions fade.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Decay Factor", "type": "slider_float", "min": 0.0, "max": 0.99, "default": 0.95, "note": "higher = longer memory"},
+          {"label": "Direction",    "type": "combo",        "options": ["Decay to Black", "Decay to White"], "default": "Decay to Black"},
+          {"label": "Reset",        "type": "button"},
+          {"label": "Bypass",       "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Accumulated Out", "type": "image"}]
+      },
+
+      "MaxAccumulatorNode": {
+        "description": "Accumulates brightness with a soft dark-floor and gamma. Bright pixels latch and stay; dark pixels slowly fade. Normalizes after each frame.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Add Factor", "type": "slider_float", "min": 0.001, "max": 1.0, "default": 0.08, "note": "how fast bright pixels latch"},
+          {"label": "Sub Factor", "type": "slider_float", "min": 0.0,   "max": 1.0, "default": 0.5,  "note": "how fast dark pixels sink"},
+          {"label": "Gamma",      "type": "slider_float", "min": 0.1,   "max": 5.0, "default": 1.5},
+          {"label": "Reset",      "type": "button"},
+          {"label": "Bypass",     "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Composite Out", "type": "image"}]
+      },
+
+      "BrightnessAccumulatorNode": {
+        "description": "Stacks frames with a position-based brightness curve — early, middle, and late frames can contribute differently based on a power ramp.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Total Frames",      "type": "slider_int",   "min": 1,   "max": 5000, "default": 100},
+          {"label": "Power Factor",      "type": "slider_float", "min": 0.1, "max": 20.0, "default": 7.0,   "note": "shape of the per-frame weight curve"},
+          {"label": "Brightness Thresh", "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.235, "note": "pixels below this are ignored"},
+          {"label": "Dark Dampen",       "type": "slider_float", "min": 0.0, "max": 0.1,  "default": 0.009},
+          {"label": "Reset",             "type": "button"},
+          {"label": "Bypass",            "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Composite Out", "type": "image"}]
+      },
+
+      "ColorMaxAccumulatorNode": {
+        "description": "Like MaxAccumulator but keeps full RGB color — never converts to grayscale. Ignores near-white pixels so colored details are not overwritten by bright backgrounds.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Color In", "type": "image"}],
+        "params": [
+          {"label": "Blend In",         "type": "slider_float", "min": 0.0,  "max": 1.0, "default": 0.4,  "note": "how fast color blends in"},
+          {"label": "White Gate",       "type": "slider_float", "min": 0.0,  "max": 0.5, "default": 0.15, "note": "chroma below this is ignored (near-white rejection)"},
+          {"label": "Gamma",            "type": "slider_float", "min": 0.1,  "max": 3.0, "default": 1.15},
+          {"label": "Background Color", "type": "color_edit",   "default": [0, 0, 0, 255]},
+          {"label": "Reset",            "type": "button"},
+          {"label": "Bypass",           "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Color Out", "type": "image"}]
+      },
+
+      "ColorDecayNode": {
+        "description": "Like DecayAccumulator but works in full RGB. Each new frame blends into a fading color memory — colors linger and mix rather than washing to grey.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Color In", "type": "image"}],
+        "params": [
+          {"label": "Decay Factor", "type": "slider_float", "min": 0.0, "max": 0.99, "default": 0.92, "note": "higher = longer color memory"},
+          {"label": "Reset",        "type": "button"},
+          {"label": "Bypass",       "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Color Out", "type": "image"}]
+      },
+
+      "MaskStackNode": {
+        "description": "Softly-evolving composite starting from a background color. Edge pixels darken via radial gradient; non-edge pixels drift back toward the background.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Threshold",        "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.39},
+          {"label": "Add (Darken)",     "type": "slider_float", "min": 0.0, "max": 0.5,  "default": 0.08},
+          {"label": "Sub (Return)",     "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.02},
+          {"label": "Gradient Radius",  "type": "slider_float", "min": 1.0, "max": 50.0, "default": 12.0},
+          {"label": "Background Color", "type": "color_edit",   "default": [255, 255, 255, 255]},
+          {"label": "Reset (use bg color)", "type": "button"},
+          {"label": "Bypass",           "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Mask Composite Out", "type": "image"}]
+      },
+
+      "EdgeScrollNode": {
+        "description": "Builds a horizontal composite by shifting a sampling column across the canvas each frame. Edge pixels from each frame are blended into a scrolling panorama.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Mode",           "type": "combo",        "options": ["Black Edge Focus", "White Edge Focus"], "default": "White Edge Focus"},
+          {"label": "Threshold",      "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.5},
+          {"label": "Below Threshold","type": "checkbox",     "default": false},
+          {"label": "Blur Radius",    "type": "slider_int",   "min": 0,   "max": 10,   "default": 2},
+          {"label": "Edge Blend",     "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.15},
+          {"label": "Non-Edge Blend", "type": "slider_float", "min": 0.0, "max": 1.0,  "default": 0.09},
+          {"label": "Decay",          "type": "slider_float", "min": 0.9, "max": 1.0,  "default": 1.0},
+          {"label": "Max Scroll (px)","type": "slider_int",   "min": 1,   "max": 2000, "default": 200},
+          {"label": "Sample X",       "type": "slider_int",   "min": 0,   "max": 4000, "default": 0},
+          {"label": "Section Width",  "type": "slider_int",   "min": 1,   "max": 4000, "default": 1920},
+          {"label": "Sample Step",    "type": "checkbox",     "default": false},
+          {"label": "Step Size (px)", "type": "slider_int",   "min": 1,   "max": 200,  "default": 5},
+          {"label": "Direction",      "type": "combo",        "options": ["Right", "Left"], "default": "Right"},
+          {"label": "Reset Canvas",   "type": "button"},
+          {"label": "Bypass",         "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Scroll Composite Out", "type": "image"}]
+      },
+
+      "SequentialStitchNode": {
+        "description": "Builds a vertical composite by extracting horizontal strips from each frame and stacking them. Useful for revealing motion across time as a single panoramic image.",
+        "is_accumulator": true,
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Sample Y",       "type": "slider_int", "min": 0,   "max": 4000, "default": 1055, "note": "Y row to sample from"},
+          {"label": "Section Height", "type": "slider_int", "min": 1,   "max": 500,  "default": 25},
+          {"label": "Overlap",        "type": "slider_int", "min": 0,   "max": 200,  "default": 12},
+          {"label": "Canvas Height",  "type": "slider_int", "min": 100, "max": 8000, "default": 1080},
+          {"label": "Sample Step",    "type": "checkbox",   "default": false},
+          {"label": "Step Size (px)", "type": "slider_int", "min": 1,   "max": 200,  "default": 5},
+          {"label": "Direction",      "type": "combo",      "options": ["Down", "Up"], "default": "Down"},
+          {"label": "Reset Canvas",   "type": "button"},
+          {"label": "Bypass",         "type": "checkbox",   "default": false}
+        ],
+        "outputs": [{"label": "Composite Out", "type": "image"}]
+      },
+
+      "FrameFilterNode": {
+        "description": "Skips frames that are too similar to the previous frame. Only significantly-different frames pass through, reducing redundancy in sequences.",
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Change %",        "type": "slider_float", "min": 0.0, "max": 1.0,   "default": 0.15, "note": "fraction of pixels that must change"},
+          {"label": "Pixel Threshold", "type": "slider_float", "min": 0.0, "max": 441.0, "default": 80.0, "note": "per-pixel RGB distance to count as 'changed'"},
+          {"label": "Reset Reference", "type": "button"},
+          {"label": "Bypass",          "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Filtered Out", "type": "image"}]
+      },
+
+      "RandomTileBlendNode": {
+        "description": "Breaks the image into randomly-sized tiles from a Gaussian distribution and reassembles them as a mosaic.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Mean Tile Size", "type": "slider_int",   "min": 4,   "max": 300, "default": 40},
+          {"label": "Std Dev",        "type": "slider_float", "min": 0.0, "max": 100.0, "default": 10.0},
+          {"label": "Aspect Ratio",   "type": "slider_float", "min": 1.0, "max": 6.0,   "default": 2.0},
+          {"label": "Bypass",         "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Mosaic Out", "type": "image"}]
+      },
+
+      "GroupedBlendNode": {
+        "description": "Rolling temporal average — keeps a sliding window of N frames and outputs their equal-weight mean.",
+        "inputs": [{"label": "Image Stream In", "type": "image"}],
+        "params": [
+          {"label": "Window Size",  "type": "slider_int", "min": 2, "max": 200, "default": 10},
+          {"label": "Reset Buffer", "type": "button"},
+          {"label": "Bypass",       "type": "checkbox",   "default": false}
+        ],
+        "outputs": [{"label": "Averaged Out", "type": "image"}]
+      },
+
+      "ColorMaskNode": {
+        "description": "Creates a B&W mask from an image based on color similarity. Pixels within Threshold Euclidean RGB distance of the target color become black (or white with Invert).",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Target Color",        "type": "color_edit",   "default": [255, 0, 0, 255]},
+          {"label": "Threshold",           "type": "slider_float", "min": 0.0, "max": 441.0, "default": 90.0, "note": "max RGB Euclidean distance to count as match"},
+          {"label": "Invert (match=white)","type": "checkbox",     "default": false},
+          {"label": "Bypass",              "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Mask Out", "type": "image"}]
+      },
+
+      "ColorApplyNode": {
+        "description": "Puts original color back into a processed grayscale mask. The mask's brightness reveals the color source. Blend modes: Multiply, Screen, Overlay, Color Only.",
+        "inputs": [
+          {"label": "Mask In (grayscale)", "type": "image"},
+          {"label": "Color In (photo)",    "type": "image"}
+        ],
+        "params": [
+          {"label": "Mode",             "type": "combo",      "options": ["Multiply", "Screen", "Overlay", "Color Only"], "default": "Multiply"},
+          {"label": "Strength",         "type": "slider_float", "min": 0.0, "max": 2.0, "default": 1.0},
+          {"label": "Background Color", "type": "color_edit",   "default": [0, 0, 0, 255]}
+        ],
+        "outputs": [{"label": "Color Out", "type": "image"}]
+      },
+
+      "MaskRemapNode": {
+        "description": "Two-input gate: uses Image A (mask/detection) to control where Image B (color source) shows through. Pixels in A above Threshold reveal B; others show background.",
+        "inputs": [
+          {"label": "A  Mask (gate)",   "type": "image"},
+          {"label": "B  Color source",  "type": "image"}
+        ],
+        "params": [
+          {"label": "Threshold",        "type": "slider_float", "min": 0.0, "max": 1.0, "default": 0.1},
+          {"label": "Invert Mask",      "type": "checkbox",     "default": false},
+          {"label": "Background Color", "type": "color_edit",   "default": [0, 0, 0, 255]},
+          {"label": "Bypass",           "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Remapped Out", "type": "image"}]
+      },
+
+      "GuidedFilterNode": {
+        "description": "Sharpens a rough mask (e.g. from SAM2) by snapping its edges to real boundaries found in a full-color guide image. Uses a box-filter approximation of the guided filter.",
+        "inputs": [
+          {"label": "Mask In (rough)",       "type": "image"},
+          {"label": "Guide In (color photo)", "type": "image"}
+        ],
+        "params": [
+          {"label": "Radius",         "type": "slider_int",   "min": 1,      "max": 64,  "default": 12,   "note": "look-ahead distance; larger = smoother"},
+          {"label": "Epsilon",        "type": "slider_float", "min": 0.0001, "max": 0.5, "default": 0.02, "note": "edge sensitivity; low = snaps to fine detail"},
+          {"label": "Binarise output","type": "checkbox",     "default": false},
+          {"label": "Threshold",      "type": "slider_float", "min": 0.0,    "max": 1.0, "default": 0.5,  "note": "cutoff for binarise mode"},
+          {"label": "Bypass",         "type": "checkbox",     "default": false}
+        ],
+        "outputs": [{"label": "Refined Mask Out", "type": "image"}]
+      },
+
+      "OpticalFlowNode": {
+        "description": "Measures pixel motion between consecutive frames using Farneback dense optical flow. Output: HSV color (hue=direction, value=speed) or B&W magnitude map.",
+        "inputs": [{"label": "Video Frame In", "type": "image"}],
+        "params": [
+          {"label": "Mode",       "type": "combo",        "options": ["Color (HSV flow)", "Magnitude (B&W)"], "default": "Color (HSV flow)"},
+          {"label": "Flow Scale", "type": "slider_float", "min": 0.1, "max": 20.0, "default": 3.0}
+        ],
+        "outputs": [{"label": "Flow Out", "type": "image"}]
+      },
+
+      "TemporalVarianceNode": {
+        "description": "Buffers N frames and computes per-pixel variance. Bright = pixels that changed a lot; dark = stable background. Shows WHERE change happened, not just that it happened.",
+        "inputs": [{"label": "Video Frame In", "type": "image"}],
+        "params": [
+          {"label": "Buffer Size", "type": "slider_int",   "min": 2,  "max": 60,   "default": 15},
+          {"label": "Boost",       "type": "slider_float", "min": 0.1,"max": 50.0, "default": 5.0}
+        ],
+        "outputs": [{"label": "Variance Out", "type": "image"}]
+      },
+
+      "TemporalColorMapNode": {
+        "description": "Buffers N frames and tints each by age using an Early→Late color gradient, then blends. Shows WHEN things happened as color.",
+        "inputs": [{"label": "Video Frame In", "type": "image"}],
+        "params": [
+          {"label": "Buffer Size", "type": "slider_int",   "min": 2,  "max": 60, "default": 20},
+          {"label": "Blend Mode",  "type": "combo",        "options": ["Max (Lightest wins)", "Add (Accumulate)"], "default": "Max (Lightest wins)"},
+          {"label": "R##e",        "type": "slider_float", "min": 0.0,"max": 1.0, "default": 0.0, "note": "Early color Red"},
+          {"label": "G##e",        "type": "slider_float", "min": 0.0,"max": 1.0, "default": 0.2, "note": "Early color Green"},
+          {"label": "B##e",        "type": "slider_float", "min": 0.0,"max": 1.0, "default": 1.0, "note": "Early color Blue"},
+          {"label": "R##l",        "type": "slider_float", "min": 0.0,"max": 1.0, "default": 1.0, "note": "Late color Red"},
+          {"label": "G##l",        "type": "slider_float", "min": 0.0,"max": 1.0, "default": 0.2, "note": "Late color Green"},
+          {"label": "B##l",        "type": "slider_float", "min": 0.0,"max": 1.0, "default": 0.0, "note": "Late color Blue"}
+        ],
+        "outputs": [{"label": "Color Map Out", "type": "image"}]
+      },
+
+      "SnapshotContactSheetNode": {
+        "description": "Records before/after image pairs along with all current node settings, then exports them as a single reference PNG contact sheet for comparing parameter runs.",
+        "inputs": [
+          {"label": "Before (Source)",     "type": "image"},
+          {"label": "After (Processed)",   "type": "image"}
+        ],
+        "params": [
+          {"label": "Add Snapshot",      "type": "button"},
+          {"label": "Save Contact Sheet","type": "button"},
+          {"label": "Clear All",         "type": "button"}
+        ],
+        "outputs": [{"label": "After (Pass-through)", "type": "image"}]
+      },
+
+      "ParamAnimNode": {
+        "description": "Sweeps any slider on any node from Start to End in N steps, saving the pipeline output as a frame at each step. Can also stitch saved frames into an mp4.",
+        "inputs": [{"label": "Image In (passthrough)", "type": "image"}],
+        "params": [
+          {"label": "Target Node",  "type": "input_text",  "note": "exact DPG label of the node to sweep"},
+          {"label": "Parameter",    "type": "input_text",  "note": "exact label of the slider to sweep"},
+          {"label": "Start",        "type": "input_float", "default": 0.0},
+          {"label": "End",          "type": "input_float", "default": 1.0},
+          {"label": "Steps",        "type": "input_int",   "default": 20},
+          {"label": "Output Name",  "type": "input_text",  "default": "anim"},
+          {"label": "FPS",          "type": "input_int",   "default": 12},
+          {"label": "Record",       "type": "button"},
+          {"label": "Make Video",   "type": "button"}
+        ],
+        "outputs": [{"label": "Image Out (passthrough)", "type": "image"}]
+      }
+    },
+
+    "Processors_Math": {
+
+      "ImageMathNode": {
+        "description": "Pixel-wise math on two or three images: add, subtract, multiply, divide, average, difference, screen, max, or min.",
+        "inputs": [
+          {"label": "Image A (Master)", "type": "image"},
+          {"label": "Image B (Slave)",  "type": "image"},
+          {"label": "Image C (3-way avg)", "type": "image", "note": "only used by 'Average 3' operation"}
+        ],
+        "params": [
+          {"label": "Operation", "type": "combo", "options": ["Add (A + B)", "Subtract (A - B)", "Multiply (A * B)", "Divide (A / B)", "Average ((A+B)/2)", "Average 3 ((A+B+C)/3)", "Difference (|A-B|)", "Screen (Lighten)", "Max (Lighten)", "Min (Darken)"], "default": "Average ((A+B)/2)"}
+        ],
+        "outputs": [{"label": "Combined Out", "type": "image"}]
+      },
+
+      "FloatMathNode": {
+        "description": "Applies a scalar operation to an image: multiply, divide, add a constant, raise to a power (gamma), or threshold.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Operation", "type": "combo",      "options": ["Multiply (*)", "Divide (/)", "Add (+)", "Power (^)", "Threshold (>)"], "default": "Multiply (*)"},
+          {"label": "Value",     "type": "drag_float", "speed": 0.001, "default": 1.0}
+        ],
+        "outputs": [{"label": "Result Out", "type": "image"}]
+      }
+    },
+
+    "Processors_Geometry": {
+
+      "ImageToPointCloudNode": {
+        "description": "Converts a 2D image into a 3D point cloud by treating pixel brightness as Z height. Optionally takes a color image to assign per-point color.",
+        "inputs": [
+          {"label": "Mask (B&W → Z height)", "type": "image"},
+          {"label": "Color Image (optional)", "type": "image"}
+        ],
+        "params": [
+          {"label": "Z-Height Scale", "type": "slider_float", "min": 0.0, "max": 10.0, "default": 1.0}
+        ],
+        "outputs": [{"label": "3D Geometry Out", "type": "geometry"}]
+      }
+    },
+
+    "Outputs": {
+
+      "ImageViewerNode": {
+        "description": "Displays the current pipeline output as a live preview inside the node graph.",
+        "inputs": [{"label": "Image Stream", "type": "image"}],
+        "params": [
+          {"label": "Zoom", "type": "slider_float", "min": 0.1, "max": 2.0, "default": 0.5}
+        ],
+        "outputs": []
+      },
+
+      "StudioHubNode": {
+        "description": "Central workspace node: live preview, save single frames, save checkpoints, save workspace, and run batches.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Zoom",          "type": "slider_float", "min": 0.1, "max": 2.0, "default": 0.75},
+          {"label": "Name",          "type": "input_text",   "default": "result_01"},
+          {"label": "Format",        "type": "combo",        "options": ["PNG", "JPG"], "default": "PNG"},
+          {"label": "JPG Quality",   "type": "slider_int",   "min": 1, "max": 100, "default": 95},
+          {"label": "Save Frame",    "type": "button"},
+          {"label": "Save Checkpoint","type": "button"},
+          {"label": "Save Workspace","type": "button"},
+          {"label": "Batch Start",   "type": "input_int",    "min": 0, "default": 0},
+          {"label": "Batch End",     "type": "input_int",    "min": 0, "default": 100},
+          {"label": "Batch Step",    "type": "input_int",    "min": 1, "default": 1},
+          {"label": "RUN BATCH >",   "type": "button"}
+        ],
+        "outputs": []
+      },
+
+      "ImageExporterNode": {
+        "description": "Saves processed images at full resolution. Supports single frames, sequence batches (with timestamp folder names), and checkpoints. Can skip early frames.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Name",           "type": "input_text",  "default": "result_01"},
+          {"label": "Format",         "type": "combo",       "options": ["PNG", "JPG"], "default": "PNG"},
+          {"label": "JPG Quality",    "type": "slider_int",  "min": 1, "max": 100, "default": 95},
+          {"label": "Batch Enabled",  "type": "checkbox",    "default": true},
+          {"label": "Save From Frame","type": "input_int",   "min": 0, "default": 0, "note": "skips frames below this index during batch"},
+          {"label": "Save Frame",     "type": "button"},
+          {"label": "Save Checkpoint","type": "button"}
+        ],
+        "outputs": []
+      },
+
+      "PlyWriterNode": {
+        "description": "Saves 3D point cloud geometry to PLY format. Supports colored (N×6) and plain XYZ (N×3) arrays.",
+        "inputs": [{"label": "Geometry In", "type": "geometry"}],
+        "params": [
+          {"label": "Result Name",   "type": "input_text", "default": "scan_01"},
+          {"label": "Batch Enabled", "type": "checkbox",   "default": true},
+          {"label": "Save Single",   "type": "button"}
+        ],
+        "outputs": []
+      },
+
+      "NormalPlyExporterNode": {
+        "description": "Converts a processed image to a point cloud with baked surface normals for Poisson surface reconstruction in MeshLab.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Name",          "type": "input_text",  "default": "normals_01"},
+          {"label": "Threshold",     "type": "slider_float","min": 0.0, "max": 1.0,    "default": 0.15},
+          {"label": "Z Scale",       "type": "slider_float","min": 1.0, "max": 2000.0, "default": 200.0},
+          {"label": "NZ Weight",     "type": "slider_float","min": 0.0, "max": 2.0,    "default": 0.3},
+          {"label": "Downsample",    "type": "slider_int",  "min": 1,   "max": 8,      "default": 2},
+          {"label": "Normal Mode",   "type": "combo",       "options": ["From Contour (SDF)", "From Brightness Gradient"], "default": "From Contour (SDF)"},
+          {"label": "Batch Enabled", "type": "checkbox",    "default": true},
+          {"label": "Save Single",   "type": "button"}
+        ],
+        "outputs": []
+      },
+
+      "CSVExporterNode": {
+        "description": "Exports bright pixels from each frame as x,y,z coordinates into a single CSV file for point-cloud visualization or analysis tools.",
+        "inputs": [{"label": "Image In", "type": "image"}],
+        "params": [
+          {"label": "Name",              "type": "input_text",  "default": "points_01"},
+          {"label": "Brightness Thresh", "type": "slider_float","min": 0.0, "max": 1.0,   "default": 0.2},
+          {"label": "Z Multiplier",      "type": "slider_float","min": 0.1, "max": 100.0, "default": 4.0},
+          {"label": "Batch Enabled",     "type": "checkbox",    "default": true},
+          {"label": "Close & Finish",    "type": "button"}
+        ],
+        "outputs": []
+      }
+    }
+  }
+}

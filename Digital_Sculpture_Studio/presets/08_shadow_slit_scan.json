@@ -1,0 +1,85 @@
+{
+    "_description": "Shadow Slit Scan — time panorama of the shadow sequence. Sample Step scrolls down the frame over time building a composite that maps time horizontally and space vertically. Shows shadow arc as a landscape.",
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [20, 20],
+            "label": "Shadow Sequence",
+            "values": {
+                "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/bedroom shadow/data shadow averaged/",
+                "Index": 0,
+                "PLAY": false,
+                "Loop": true,
+                "Start": 0,
+                "End": 1617,
+                "Step": 1
+            }
+        },
+        {
+            "type": "BilateralFilterNode",
+            "pos": [260, 20],
+            "label": "Bilateral Filter",
+            "values": {
+                "Diameter": 7,
+                "Sigma Color": 50.0,
+                "Sigma Space": 50.0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "TemporalColorMapNode",
+            "pos": [480, 20],
+            "label": "Temporal Color Map",
+            "values": {
+                "Buffer Size": 15,
+                "Blend Mode": "Max (Lightest wins)",
+                "R##e": 0.0,
+                "G##e": 0.15,
+                "B##e": 0.9,
+                "R##l": 1.0,
+                "G##l": 0.35,
+                "B##l": 0.0
+            }
+        },
+        {
+            "type": "SequentialStitchNode",
+            "pos": [700, 20],
+            "label": "Sequential Stitch",
+            "values": {
+                "Sample Y": 0,
+                "Section Height": 3,
+                "Overlap": 1,
+                "Canvas Height": 4860,
+                "Sample Step": true,
+                "Step Size (px)": 3,
+                "Direction": "Down",
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [920, 20],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 0.25
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [920, 220],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "shadow_slit_scan",
+                "JPG Quality": 95,
+                "Batch Enabled": true
+            }
+        }
+    ],
+    "links": [
+        {"source_node": 0, "source_pin": 0, "target_node": 1, "target_pin": 0},
+        {"source_node": 1, "source_pin": 3, "target_node": 2, "target_pin": 0},
+        {"source_node": 2, "source_pin": 2, "target_node": 3, "target_pin": 0},
+        {"source_node": 3, "source_pin": 3, "target_node": 4, "target_pin": 0},
+        {"source_node": 3, "source_pin": 3, "target_node": 5, "target_pin": 0}
+    ]
+}

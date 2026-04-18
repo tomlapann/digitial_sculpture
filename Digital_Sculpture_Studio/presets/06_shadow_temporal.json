@@ -1,0 +1,70 @@
+{
+    "_description": "Shadow Temporal Trace — shadow edges colored by time. Early frames=blue, late frames=orange. Shows the full arc of the shadow's journey across all 1618 frames.",
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [20, 20],
+            "label": "Shadow Sequence",
+            "values": {
+                "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/bedroom shadow/data shadow averaged/",
+                "Index": 0,
+                "PLAY": false,
+                "Loop": true,
+                "Start": 0,
+                "End": 1617,
+                "Step": 1
+            }
+        },
+        {
+            "type": "EdgeFinderNode",
+            "pos": [260, 20],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Laplacian (Roughness)",
+                "Val 1": 255,
+                "Val 2": 60,
+                "Pre-Blur Passes": 5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "TemporalColorMapNode",
+            "pos": [480, 20],
+            "label": "Temporal Color Map",
+            "values": {
+                "Buffer Size": 30,
+                "Blend Mode": "Max (Lightest wins)",
+                "R##e": 0.0,
+                "G##e": 0.15,
+                "B##e": 0.9,
+                "R##l": 1.0,
+                "G##l": 0.35,
+                "B##l": 0.0
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [700, 20],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 0.5
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [700, 220],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "shadow_temporal",
+                "JPG Quality": 95,
+                "Batch Enabled": true
+            }
+        }
+    ],
+    "links": [
+        {"source_node": 0, "source_pin": 0, "target_node": 1, "target_pin": 0},
+        {"source_node": 1, "source_pin": 3, "target_node": 2, "target_pin": 0},
+        {"source_node": 2, "source_pin": 2, "target_node": 3, "target_pin": 0},
+        {"source_node": 2, "source_pin": 2, "target_node": 4, "target_pin": 0}
+    ]
+}

@@ -1,0 +1,141 @@
+{
+    "nodes": [
+        {
+            "type": "ImageSequenceNode",
+            "pos": [
+                -113,
+                -21
+            ],
+            "label": "Img Sequence",
+            "values": {
+                "Index": 857,
+                "PLAY": true,
+                "Loop": true,
+                "Reset Accumulators on Loop": false,
+                "Loop Count (0=\u221e)": 0,
+                "Step Param on Loop": false,
+                "Node": "",
+                "Param": "",
+                "Start": 0,
+                "Step": 1,
+                "End": 1617,
+                "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/bedroom shadow/data shadow averaged"
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [
+                751,
+                -78
+            ],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 1.3370000123977661
+            }
+        },
+        {
+            "type": "PingPongNode",
+            "pos": [
+                252,
+                11
+            ],
+            "label": "Ping-Pong Fill",
+            "values": {
+                "Threshold": 0.23000000417232513,
+                "Close Radius": 1,
+                "Open Radius": 0,
+                "Invert (flip parity)": true,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ShapeFillNode",
+            "pos": [
+                251,
+                319
+            ],
+            "label": "Shape Fill",
+            "values": {
+                "Threshold": 0.20600000023841858,
+                "Gap Close": 1,
+                "Debug: show exterior fill": false,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "OuterShellNode",
+            "pos": [
+                425,
+                -93
+            ],
+            "label": "Outer Shell",
+            "values": {
+                "Auto Threshold (Otsu)": true,
+                "Auto Bias": 0.0,
+                "Manual Threshold": 0.3490000069141388,
+                "Gap Close": 0,
+                "Shell Offset": 4,
+                "Show Binary (debug)": false,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "LevelsNode",
+            "pos": [
+                480,
+                320
+            ],
+            "label": "Levels",
+            "values": {
+                "Black Point": 0.3970000147819519,
+                "White Point": 0.4659999907016754,
+                "Gamma": 4.0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "GroupedBlendNode",
+            "pos": [
+                634,
+                530
+            ],
+            "label": "Rolling Average",
+            "values": {
+                "Window Size": 2,
+                "Bypass": false
+            }
+        }
+    ],
+    "links": [
+        {
+            "source_node": 0,
+            "source_pin": 0,
+            "target_node": 2,
+            "target_pin": 0
+        },
+        {
+            "source_node": 0,
+            "source_pin": 0,
+            "target_node": 3,
+            "target_pin": 0
+        },
+        {
+            "source_node": 0,
+            "source_pin": 0,
+            "target_node": 5,
+            "target_pin": 0
+        },
+        {
+            "source_node": 5,
+            "source_pin": 3,
+            "target_node": 6,
+            "target_pin": 0
+        },
+        {
+            "source_node": 6,
+            "source_pin": 3,
+            "target_node": 1,
+            "target_pin": 0
+        }
+    ]
+}
