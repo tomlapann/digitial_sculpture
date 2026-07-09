@@ -70,16 +70,22 @@ class AutoThresholdNode(BaseNode):
     off everything below a brightness threshold.
 
     MODES:
-      Auto (mean-based) — threshold is calculated automatically from the
-                          average brightness of the frame. Use Bias Offset
-                          to nudge it up (darker mask) or down (brighter mask).
-                          Good for footage with consistent lighting.
-      Hard Cutoff       — you set the exact threshold manually with the
-                          Cutoff slider. Use when lighting is stable and
-                          you want precise, repeatable control.
+      Auto (mean-based) — threshold is the average brightness + Bias Offset.
+                          Works well for simple footage but can fail on
+                          soft/blurred inputs (see Otsu below).
+      Hard Cutoff       — you set the exact threshold with the Cutoff slider.
+                          Most predictable; use when you know the value range.
+      Otsu (adaptive)   — OpenCV finds the best threshold automatically by
+                          looking at the histogram and finding the valley
+                          between the dark and bright populations.
+                          Best choice after a Guided Filter: handles soft
+                          gradients and shifted brightness automatically.
+      Percentile        — keeps the top N% of brightest pixels white.
+                          e.g. 80 = only the top 20% pass through.
 
-    BIAS OFFSET — shifts the auto threshold up or down (-0.5 to +0.5).
+    BIAS OFFSET — shifts the auto/Otsu threshold up or down (-0.5 to +0.5).
     CUTOFF      — manual threshold level (0 = all white, 1 = all black).
+    PERCENTILE  — e.g. 80 means "pixels above the 80th percentile = white."
     """
     def build_ui(self):
         self.input_id   = dpg.generate_uuid()
@@ -87,31 +93,45 @@ class AutoThresholdNode(BaseNode):
         self.mode_id    = dpg.generate_uuid()
         self.bias_id    = dpg.generate_uuid()
         self.cutoff_id  = dpg.generate_uuid()
+        self.pct_id     = dpg.generate_uuid()
+        self.bias_grp_id = dpg.generate_uuid()
+        self.hard_grp_id = dpg.generate_uuid()
+        self.pct_grp_id  = dpg.generate_uuid()
         self.info_id    = dpg.generate_uuid()
 
         with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
             dpg.add_text("Raw Image")
 
         with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
-            # Mode selector: Auto (mean-based) or Hard Cutoff (manual)
             dpg.add_combo(
-                ["Auto (mean-based)", "Hard Cutoff"],
+                ["Auto (mean-based)", "Hard Cutoff", "Otsu (adaptive)", "Percentile"],
                 default_value="Auto (mean-based)",
-                width=150, tag=self.mode_id,
+                label="Mode",
+                width=160, tag=self.mode_id,
                 callback=self._on_mode_change
             )
-            # Auto mode: bias slider
-            dpg.add_slider_float(
-                label="Bias Offset",
-                default_value=0.0, min_value=-0.5, max_value=0.5,
-                width=120, tag=self.bias_id
-            )
-            # Hard cutoff mode: manual threshold (hidden by default)
-            dpg.add_slider_float(
-                label="Cutoff",
-                default_value=0.5, min_value=0.0, max_value=1.0,
-                width=120, tag=self.cutoff_id, show=False
-            )
+            with dpg.group(tag=self.bias_grp_id):
+                dpg.add_slider_float(
+                    label="Bias Offset",
+                    default_value=0.0, min_value=-0.5, max_value=0.5,
+                    width=130, tag=self.bias_id
+                )
+                dpg.add_text("  ^ nudge threshold up/down",
+                             color=[120, 120, 120, 200])
+            with dpg.group(tag=self.hard_grp_id, show=False):
+                dpg.add_slider_float(
+                    label="Cutoff",
+                    default_value=0.5, min_value=0.0, max_value=1.0,
+                    width=130, tag=self.cutoff_id
+                )
+            with dpg.group(tag=self.pct_grp_id, show=False):
+                dpg.add_slider_float(
+                    label="Percentile",
+                    default_value=80.0, min_value=1.0, max_value=99.0,
+                    width=130, tag=self.pct_id
+                )
+                dpg.add_text("  ^ e.g. 80 = top 20% stay white",
+                             color=[120, 120, 120, 200])
             dpg.add_text("Limit: ---", tag=self.info_id)
 
         self.add_bypass_control()
@@ -120,27 +140,41 @@ class AutoThresholdNode(BaseNode):
             dpg.add_text("Corrected Mask")
 
     def _on_mode_change(self, sender, value):
-        """Show/hide controls depending on which mode is selected."""
-        is_hard = (value == "Hard Cutoff")
-        dpg.configure_item(self.bias_id,   show=not is_hard)
-        dpg.configure_item(self.cutoff_id, show=is_hard)
+        dpg.configure_item(self.bias_grp_id, show=(value in ("Auto (mean-based)", "Otsu (adaptive)")))
+        dpg.configure_item(self.hard_grp_id, show=(value == "Hard Cutoff"))
+        dpg.configure_item(self.pct_grp_id,  show=(value == "Percentile"))
 
     def process(self, input_image):
         if input_image is None: return None
+        if self.is_bypassed(): return input_image
 
         if len(input_image.shape) == 3:
-            grayscale = np.mean(input_image, axis=2)
+            grayscale = np.mean(input_image[:, :, :3], axis=2).astype(np.float32)
         else:
-            grayscale = input_image
+            grayscale = input_image.astype(np.float32)
 
         mode = dpg.get_value(self.mode_id)
+        bias = float(dpg.get_value(self.bias_id))
 
         if mode == "Hard Cutoff":
-            limit = dpg.get_value(self.cutoff_id)
+            limit = float(dpg.get_value(self.cutoff_id))
+
+        elif mode == "Otsu (adaptive)":
+            # Convert to uint8 for OpenCV's Otsu, then normalise back to [0,1]
+            g8 = np.clip(grayscale * 255, 0, 255).astype(np.uint8)
+            otsu_val, _ = cv2.threshold(g8, 0, 255,
+                                        cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            limit = float(otsu_val) / 255.0 + bias
+
+        elif mode == "Percentile":
+            pct   = float(dpg.get_value(self.pct_id))
+            limit = float(np.percentile(grayscale, pct))
+
         else:
-            # Auto: mean brightness + bias
-            bias  = dpg.get_value(self.bias_id)
+            # Auto (mean-based)
             limit = float(np.mean(grayscale)) + bias
+
+        limit = float(np.clip(limit, 0.0, 1.0))
 
         try:
             dpg.set_value(self.info_id, f"Limit: {limit:.3f}")
@@ -155,28 +189,51 @@ class TimeFeedbackNode(BaseNode):
     """
     Time Ghost
     ----------
-    Blends each incoming frame with a fading memory of recent frames,
-    creating motion trails and ghosting effects.
+    Blends each incoming frame with a fading memory of recent frames.
+    The Blend Mode controls HOW the current frame combines with memory —
+    each mode creates a completely different kind of trail.
 
-    GHOST FRAMES — how many past frames linger in the trail.
-                   0  = no ghost, pass-through.
-                   1  = very light, one-frame echo.
-                   5  = medium trail, motion smears over ~5 frames.
-                   15 = long heavy ghost, slow-moving forms leave a
-                        persistent afterimage.
-
-    HOW IT WORKS:
+    GHOST FRAMES — how long memory persists (0 = off, 15 = very long).
       decay = frames / (frames + 1)
-      output = new_frame * (1 - decay) + memory * decay
-      Memory updates each frame, so older frames fade exponentially.
 
-    FREEZE TRAIL — holds the current ghost frozen, stops updating.
-    RESET MEMORY — clears the trail completely and starts fresh.
+    BLEND MODES:
+      Blend (Linear)   — weighted average: smooth motion blur trail.
+                         output = new*(1-d) + mem*d
+      Max (Lighten)    — brightest pixel wins over time. Light edges
+                         accumulate; dark areas fade. Great for building
+                         up bright streaks from motion.
+      Min (Darken)     — darkest pixel wins over time. Darkness persists,
+                         bright areas erode. Good for shadow trails.
+      Screen           — like Max but exponential: bright halos build up
+                         fast. Creates glowing smear trails.
+      Multiply         — frames multiply together: only areas that are
+                         bright in EVERY frame stay bright. Moving light
+                         leaves a darkening smear, static dark areas
+                         stay dark. Compounding shadow effect.
+      Add (Burn-in)    — light accumulates hard: moving bright areas
+                         saturate to white quickly. Fast burn-in.
+      Difference       — memory holds the delta between frames. Moving
+                         areas stay bright, static areas fade to black.
+                         Trails show WHERE motion happened, not just what.
+
+    FREEZE TRAIL — holds the ghost frozen, stops updating.
+    RESET MEMORY — clears all memory and starts fresh.
     """
+    _MODES = [
+        "Blend (Linear)",
+        "Max (Lighten)",
+        "Min (Darken)",
+        "Screen",
+        "Multiply",
+        "Add (Burn-in)",
+        "Difference",
+    ]
+
     def build_ui(self):
         self.input_id  = dpg.generate_uuid()
         self.output_id = dpg.generate_uuid()
         self.factor_id = dpg.generate_uuid()
+        self.mode_id   = dpg.generate_uuid()
         self.reset_id  = dpg.generate_uuid()
         self.freeze_id = dpg.generate_uuid()
 
@@ -184,215 +241,459 @@ class TimeFeedbackNode(BaseNode):
             dpg.add_text("Video Stream")
 
         with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Time Ghost")
+            dpg.add_combo(self._MODES, label="Blend Mode",
+                          default_value="Blend (Linear)",
+                          width=150, tag=self.mode_id)
             dpg.add_slider_int(label="Ghost Frames",
                                default_value=3,
-                               min_value=0, max_value=15,
-                               width=120, tag=self.factor_id)
+                               min_value=0, max_value=30,
+                               width=130, tag=self.factor_id)
             dpg.add_checkbox(label="Freeze Trail", tag=self.freeze_id)
             dpg.add_button(label="Reset Memory", callback=self.reset_memory, tag=self.reset_id)
 
         self.add_bypass_control()
 
         with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
-            dpg.add_text("Smoothed Out")
+            dpg.add_text("Ghost Out")
 
-        self.last_frame = None
+        self.last_frame  = None
+        self._prev_frame = None  # used by Difference mode
 
     def reset_memory(self):
-        self.last_frame = None
+        self.last_frame  = None
+        self._prev_frame = None
 
     def process(self, input_image):
         if input_image is None: return None
-        
-        # 1. HANDLE FREEZE
+        if self.is_bypassed(): return input_image
+
         is_frozen = dpg.get_value(self.freeze_id)
+        frames    = int(dpg.get_value(self.factor_id))
+        mode      = dpg.get_value(self.mode_id)
+
+        new = np.clip(input_image.astype(np.float32), 0.0, 1.0)
+
+        # Pass-through: keep last_frame current so switching to >0 doesn't snap.
+        if frames == 0:
+            self.last_frame  = new.copy()
+            self._prev_frame = new.copy()
+            return new
+
         if is_frozen and self.last_frame is not None:
             return self.last_frame
-        
-        # 2. HANDLE SHAPE MISMATCH (The Crash Fix)
-        # If we have memory, but it's the wrong size/shape...
-        if self.last_frame is not None and self.last_frame.shape != input_image.shape:
-            # ...Forget the old memory immediately!
-            self.last_frame = None
-        
-        # 3. INITIALIZE MEMORY (First frame or after reset)
+
+        # Only blend on real frame advances — not on slider-drag refreshes.
+        if not BaseNode._advancing:
+            return self.last_frame if self.last_frame is not None else new
+
+        # Shape mismatch — clear stale memory
+        if self.last_frame is not None and self.last_frame.shape != new.shape:
+            self.last_frame  = None
+            self._prev_frame = None
+
+        # First frame — seed memory
         if self.last_frame is None:
-            self.last_frame = input_image
-            return input_image
-        
-        # 4. BLEND — convert frame count to decay factor
-        frames = dpg.get_value(self.factor_id)
-        if frames == 0:
-            return input_image          # 0 frames = no ghost, pass straight through
-        ghost_factor = frames / (frames + 1.0)
-        blended = (input_image * (1.0 - ghost_factor)) + (self.last_frame * ghost_factor)
-        
-        self.last_frame = blended
-        return blended
+            self.last_frame  = new.copy()
+            self._prev_frame = new.copy()
+            return new
+
+        d   = frames / (frames + 1.0)  # persistence: 0 = none, →1 = long
+        mem = self.last_frame
+
+        if mode == "Max (Lighten)":
+            # Brightest pixel wins; memory fades so old bright frames erode
+            blended = np.maximum(new, mem * d)
+
+        elif mode == "Min (Darken)":
+            # Darkest pixel wins; memory fades toward white (neutral for min)
+            faded   = mem * d + (1.0 - d)   # fade memory toward 1.0 (white)
+            blended = np.minimum(new, faded)
+
+        elif mode == "Screen":
+            # Additive light: 1-(1-new)*(1-mem*d)
+            faded   = mem * d
+            blended = 1.0 - (1.0 - new) * (1.0 - faded)
+
+        elif mode == "Multiply":
+            # Memory drifts toward 1.0 (neutral) as it decays
+            faded   = mem * d + (1.0 - d)   # fade toward 1 (white = neutral)
+            blended = new * faded
+
+        elif mode == "Add (Burn-in)":
+            blended = np.clip(new + mem * d, 0.0, 1.0)
+
+        elif mode == "Difference":
+            # Compare current frame to the PREVIOUS raw frame (not memory)
+            prev    = self._prev_frame if self._prev_frame is not None else new
+            diff    = np.abs(new - prev)
+            # Add the diff to a fading trail buffer
+            blended = np.clip(diff + mem * d, 0.0, 1.0)
+            self._prev_frame = new.copy()
+
+        else:  # Blend (Linear)
+            blended = new * (1.0 - d) + mem * d
+
+        self.last_frame = np.clip(blended, 0.0, 1.0).astype(np.float32)
+        return self.last_frame
     # --- TOOL 4: EDGE DETECTION (The All-in-One) ---
 # --- TOOL 4: EDGE DETECTION (Crash-Proof) ---
 class EdgeFinderNode(BaseNode):
     """
     Edge Engine
     -----------
-    Detects edges and boundaries in an image. Each algorithm finds edges
-    differently — experiment to see which suits your footage.
+    Detects edges and boundaries in an image.  Each mode has its own
+    dedicated controls — switch modes to see the relevant parameters.
 
     MODES:
-      Canny (Clean Lines)    — sharp, thin, well-defined edges. Val 1 = low
-                               threshold, Val 2 = high threshold. Best for
-                               clean structured footage.
-      Sobel (Gradients)      — gradient-based, produces thicker softer edges
-                               that fade with slope. Good for organic forms.
-      Laplacian (Roughness)  — finds all rapid brightness changes. Very
-                               sensitive to texture and noise. Great for
-                               accumulator workflows.
-      Morph Gradient         — dilate minus erode. Produces clean outlines
-                               around shapes. Good for silhouette work.
-      Median Blur (Despeckle)— not an edge finder; smooths out noise and
-                               speckle. Use before other edge modes.
+      Canny          — thin binary edges.  Best general-purpose edge finder.
+                       Auto Threshold removes the need to tune thresholds
+                       manually.  Gap Close stitches broken edge lines.
+      Sobel          — soft gradient map (full-range normalised).  Great for
+                       accumulation — every slope is visible.
+      Color Variation — Sobel per R/G/B channel; catches hue edges at equal
+                        brightness.
+      Laplacian      — detects rapid brightness changes; very texture-sensitive.
+      Morph Gradient — dilate minus erode: bold silhouette outline.
+                       Radius and Iterations have their own direct sliders.
+      Neighbor Vote  — custom Laplacian variant with noise-floor control.
+      Median Blur    — noise smoother (not an edge finder; useful in chains).
 
-    VAL 1 / VAL 2      — thresholds that control edge sensitivity.
-    PRE-BLUR PASSES    — apply Gaussian blur before edge detection to reduce
-                         noise artifacts (0 = off, 1-5 = increasingly smooth).
+    PRE-BLUR PASSES — Gaussian blur applied before detection.  Reduces sensor
+                      noise.  Start at 0; add 1-2 for noisy footage.
     """
+
+    _MODES = [
+        "Canny (Clean Lines)",
+        "Sobel (Gradients)",
+        "Color Variation",
+        "Laplacian (Roughness)",
+        "Morph Gradient (Outline)",
+        "Neighbor Vote",
+        "Median Blur (Smooth)",
+    ]
+
     def build_ui(self):
-        self.input_id = dpg.generate_uuid()
-        self.output_id = dpg.generate_uuid()
-        self.mode_id = dpg.generate_uuid()
-        
-        self.param1_id = dpg.generate_uuid()
-        self.param2_id = dpg.generate_uuid()
+        self.input_id        = dpg.generate_uuid()
+        self.output_id       = dpg.generate_uuid()
+        self.mode_id         = dpg.generate_uuid()
+        self.blur_passes_id  = dpg.generate_uuid()
+
+        # Canny-specific
+        self.canny_group_id        = dpg.generate_uuid()
+        self.canny_low_id          = dpg.generate_uuid()
+        self.canny_high_id         = dpg.generate_uuid()
+        self.canny_aperture_id     = dpg.generate_uuid()
+        self.canny_auto_id         = dpg.generate_uuid()
+        self.canny_gap_id          = dpg.generate_uuid()
+        self.canny_sensitivity_id  = dpg.generate_uuid()
+        self.canny_manual_group_id = dpg.generate_uuid()
+        self.canny_info_id         = dpg.generate_uuid()
+        self.canny_pct_mode_id     = dpg.generate_uuid()
+        self.canny_abs_group_id    = dpg.generate_uuid()
+        self.canny_pct_group_id    = dpg.generate_uuid()
+        self.canny_low_pct_id      = dpg.generate_uuid()
+        self.canny_high_pct_id     = dpg.generate_uuid()
+
+        # Kernel-based (Sobel / Color Variation / Laplacian)
+        self.kernel_group_id  = dpg.generate_uuid()
+        self.kernel_size_id   = dpg.generate_uuid()
+
+        # Morph Gradient
+        self.morph_group_id   = dpg.generate_uuid()
+        self.morph_radius_id  = dpg.generate_uuid()
+        self.morph_iters_id   = dpg.generate_uuid()
+
+        # Neighbor Vote
+        self.vote_group_id    = dpg.generate_uuid()
+        self.vote_floor_id    = dpg.generate_uuid()
+        self.vote_center_id   = dpg.generate_uuid()
+
+        # Median Blur
+        self.median_group_id  = dpg.generate_uuid()
+        self.median_k_id      = dpg.generate_uuid()
 
         with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
             dpg.add_text("Image In")
 
-        self.blur_passes_id = dpg.generate_uuid()
-
         with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
-            dpg.add_combo([
-                "Canny (Clean Lines)",
-                "Sobel (Gradients)",
-                "Laplacian (Roughness)",
-                "Morph Gradient (Outline)",
-                "Neighbor Vote",
-                "Median Blur (Despeckle)"
-            ], label="Mode", default_value="Canny (Clean Lines)", width=160, tag=self.mode_id)
+            dpg.add_text("Edge Engine")
+            dpg.add_combo(self._MODES, label="Mode",
+                          default_value="Canny (Clean Lines)",
+                          width=170, tag=self.mode_id)
+            dpg.add_separator()
 
-            dpg.add_slider_int(label="Val 1  / Threshold", default_value=100, max_value=255, width=120, tag=self.param1_id)
-            dpg.add_slider_int(label="Val 2  / Min Votes", default_value=2,   max_value=255, width=120, tag=self.param2_id)
-            # Pre-blur passes (0 = off): apply light blur before edge detection
-            # to suppress noise and produce cleaner lines.
-            dpg.add_slider_int(label="Pre-Blur Passes", default_value=0, min_value=0, max_value=5, width=120, tag=self.blur_passes_id)
+            # --- Canny group ---
+            with dpg.group(tag=self.canny_group_id):
+                dpg.add_checkbox(label="Auto Threshold (median-based)",
+                                 default_value=True, tag=self.canny_auto_id,
+                                 callback=self._on_auto_toggle)
+                # Auto mode: sensitivity dial (shown when auto is on)
+                dpg.add_slider_float(label="Sensitivity", default_value=0.15,
+                                     min_value=0.0, max_value=1.0, width=150,
+                                     tag=self.canny_sensitivity_id)
+                dpg.add_text("  0=few clean edges  1=find everything",
+                             color=[120, 120, 120, 200])
+                dpg.add_text("  low:--  high:--", tag=self.canny_info_id,
+                             color=[120, 120, 120, 200])
+                # Manual controls (hidden when auto is on)
+                with dpg.group(tag=self.canny_manual_group_id, show=False):
+                    dpg.add_checkbox(label="Percentile Mode",
+                                     default_value=False, tag=self.canny_pct_mode_id,
+                                     callback=self._on_pct_toggle)
+                    # Absolute sub-group (default)
+                    with dpg.group(tag=self.canny_abs_group_id):
+                        dpg.add_slider_int(label="Low Threshold",  default_value=100,
+                                           min_value=0, max_value=2000, width=150,
+                                           tag=self.canny_low_id)
+                        dpg.add_slider_int(label="High Threshold", default_value=400,
+                                           min_value=0, max_value=2000, width=150,
+                                           tag=self.canny_high_id)
+                        dpg.add_text("  3x3 range ≈0-1400, 5x5/7x7 higher",
+                                     color=[120, 120, 120, 200])
+                    # Percentile sub-group (hidden by default)
+                    with dpg.group(tag=self.canny_pct_group_id, show=False):
+                        dpg.add_slider_int(label="High Percentile", default_value=80,
+                                           min_value=50, max_value=99, width=150,
+                                           tag=self.canny_high_pct_id)
+                        dpg.add_slider_int(label="Low Percentile",  default_value=40,
+                                           min_value=0,  max_value=90, width=150,
+                                           tag=self.canny_low_pct_id)
+                        dpg.add_text("  High%: only top N% of gradients fire\n"
+                                     "  Low%:  weak edges linked to strong\n"
+                                     "  Works the same on any contrast level",
+                                     color=[120, 120, 120, 200])
+                dpg.add_combo(["3×3", "5×5", "7×7"], default_value="3×3",
+                              label="Aperture", width=70, tag=self.canny_aperture_id)
+                dpg.add_slider_int(label="Gap Close (px)", default_value=0,
+                                   min_value=0, max_value=20, width=150,
+                                   tag=self.canny_gap_id)
+                dpg.add_text("  ^ stitches broken edge lines",
+                             color=[120, 120, 120, 200])
+
+            # --- Kernel group (Sobel / Color Var / Laplacian) ---
+            with dpg.group(tag=self.kernel_group_id, show=False):
+                dpg.add_combo(["3×3", "5×5", "7×7"], default_value="3×3",
+                              label="Kernel", width=70, tag=self.kernel_size_id)
+                dpg.add_text("  3×3 = fine detail\n  7×7 = coarser, less noise",
+                             color=[120, 120, 120, 200])
+
+            # --- Morph Gradient group ---
+            with dpg.group(tag=self.morph_group_id, show=False):
+                dpg.add_slider_int(label="Radius (px)", default_value=2,
+                                   min_value=1, max_value=20, width=150,
+                                   tag=self.morph_radius_id)
+                dpg.add_slider_int(label="Iterations",  default_value=1,
+                                   min_value=1, max_value=10, width=150,
+                                   tag=self.morph_iters_id)
+                dpg.add_text("  Radius 1-3 = thin outline\n  Radius 6+ = thick band",
+                             color=[120, 120, 120, 200])
+
+            # --- Neighbor Vote group ---
+            with dpg.group(tag=self.vote_group_id, show=False):
+                dpg.add_slider_int(label="Noise Floor",    default_value=15,
+                                   min_value=0, max_value=100, width=150,
+                                   tag=self.vote_floor_id)
+                dpg.add_slider_int(label="Center Weight",  default_value=8,
+                                   min_value=1, max_value=16, width=150,
+                                   tag=self.vote_center_id)
+
+            # --- Median Blur group ---
+            with dpg.group(tag=self.median_group_id, show=False):
+                dpg.add_slider_int(label="Kernel Size", default_value=5,
+                                   min_value=3, max_value=31, width=150,
+                                   tag=self.median_k_id)
+                dpg.add_text("  Must be odd — node auto-corrects",
+                             color=[120, 120, 120, 200])
+
+            dpg.add_separator()
+            dpg.add_slider_int(label="Pre-Blur Passes", default_value=0,
+                               min_value=0, max_value=8, width=150,
+                               tag=self.blur_passes_id)
 
         self.add_bypass_control()
 
         with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
             dpg.add_text("Edges Out")
 
+    def _on_mode_change(self):
+        """Show only the parameter group relevant to the current mode."""
+        mode = dpg.get_value(self.mode_id)
+        mode_to_group = {
+            "Canny (Clean Lines)":     self.canny_group_id,
+            "Sobel (Gradients)":       self.kernel_group_id,
+            "Color Variation":         self.kernel_group_id,
+            "Laplacian (Roughness)":   self.kernel_group_id,
+            "Morph Gradient (Outline)": self.morph_group_id,
+            "Neighbor Vote":           self.vote_group_id,
+            "Median Blur (Smooth)":    self.median_group_id,
+        }
+        active = mode_to_group.get(mode, self.canny_group_id)
+        for g in set(mode_to_group.values()):
+            dpg.configure_item(g, show=(g == active))
+
+    def _on_auto_toggle(self, sender, value):
+        """Show sensitivity (auto) or manual low/high sliders."""
+        is_auto = bool(value)
+        dpg.configure_item(self.canny_sensitivity_id,  show=is_auto)
+        dpg.configure_item(self.canny_info_id,         show=is_auto)
+        dpg.configure_item(self.canny_manual_group_id, show=not is_auto)
+
+    def _on_pct_toggle(self, sender, value):
+        """Switch manual mode between absolute and percentile sub-groups."""
+        use_pct = bool(value)
+        dpg.configure_item(self.canny_abs_group_id, show=not use_pct)
+        dpg.configure_item(self.canny_pct_group_id, show=use_pct)
+
+    @staticmethod
+    def _sobel_mag_k(ch, ksize=3):
+        sx = cv2.Sobel(ch, cv2.CV_64F, 1, 0, ksize=ksize)
+        sy = cv2.Sobel(ch, cv2.CV_64F, 0, 1, ksize=ksize)
+        return cv2.magnitude(sx, sy)
+
+    @staticmethod
+    def _full_normalize(mag_f64):
+        mx = mag_f64.max()
+        if mx > 0:
+            return (mag_f64 / mx * 255.0).astype(np.uint8)
+        return mag_f64.astype(np.uint8)
+
+    @staticmethod
+    def _ksize_str_to_int(s):
+        return {"3×3": 3, "5×5": 5, "7×7": 7}.get(s, 3)
+
     def process(self, input_image):
-        if input_image is None: return None
-        
+        if input_image is None:
+            return None
+        if self.is_bypassed():
+            return input_image
+
         try:
-            mode = dpg.get_value(self.mode_id)
-            p1 = dpg.get_value(self.param1_id)
-            p2 = dpg.get_value(self.param2_id)
-            
-            # 1. PREPARE IMAGE
-            img_uint8 = (input_image * 255).astype(np.uint8)
+            mode  = dpg.get_value(self.mode_id)
+            img   = np.clip(input_image, 0.0, 1.0).astype(np.float32)
+            img_u = (img * 255).astype(np.uint8)
 
-            # Optional pre-blur (suppress noise before edge detection)
-            blur_passes = dpg.get_value(self.blur_passes_id)
+            blur_passes = int(dpg.get_value(self.blur_passes_id))
             for _ in range(blur_passes):
-                img_uint8 = cv2.GaussianBlur(img_uint8, (3, 3), 0)
+                img_u = cv2.GaussianBlur(img_u, (3, 3), 0)
 
-            # Convert to Gray if 3 channels
-            if len(img_uint8.shape) == 3 and img_uint8.shape[2] == 3:
-                gray = cv2.cvtColor(img_uint8, cv2.COLOR_RGB2GRAY)
-            else:
-                gray = img_uint8
+            gray = cv2.cvtColor(img_u, cv2.COLOR_RGB2GRAY) if img_u.ndim == 3 else img_u
 
             result = None
 
-            # 2. RUN ALGORITHMS
             if mode == "Canny (Clean Lines)":
-                result = cv2.Canny(gray, p1, p2)
-                
-            elif mode == "Sobel (Gradients)":
-                # Ensure kernel is odd (1, 3, 5, 7)
-                ksize = 3
-                if p1 > 50: ksize = 5
-                if p1 > 150: ksize = 7
-                
-                sobelx = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=ksize)
-                sobely = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=ksize)
-                mag = cv2.magnitude(sobelx, sobely)
-                result = cv2.normalize(mag, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+                aperture = self._ksize_str_to_int(dpg.get_value(self.canny_aperture_id))
+                auto = dpg.get_value(self.canny_auto_id)
+                if auto:
+                    sensitivity = float(dpg.get_value(self.canny_sensitivity_id))
+                    # Compute actual gradient magnitudes for this aperture.
+                    # Using gradient percentiles instead of pixel brightness means
+                    # thresholds scale automatically — 5x5/7x7 apertures produce
+                    # larger gradients but the percentile stays meaningful.
+                    Gx  = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=aperture)
+                    Gy  = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=aperture)
+                    mag = np.sqrt(Gx**2 + Gy**2)
+                    # sensitivity 0→1 maps to 95th→10th percentile of gradients:
+                    # low sensitivity = very high percentile = only sharpest edges
+                    # high sensitivity = low percentile = catches nearly everything
+                    p    = 95.0 - sensitivity * 85.0
+                    high = float(np.percentile(mag, p))
+                    # Floor: at least 6% of the image's strongest gradient.
+                    # Without this, flat/noisy images get near-zero thresholds
+                    # and every pixel fires as an edge.
+                    high = max(high, mag.max() * 0.06)
+                    low  = max(1.0, high * 0.33)
+                    low, high = int(low), int(high)
+                    try:
+                        dpg.set_value(self.canny_info_id, f"  low:{low}  high:{high}")
+                    except: pass
+                else:
+                    pct_mode = dpg.get_value(self.canny_pct_mode_id)
+                    if pct_mode:
+                        # Percentile mode: compute gradients, use slider as %
+                        Gx  = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=aperture)
+                        Gy  = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=aperture)
+                        mag = np.sqrt(Gx**2 + Gy**2)
+                        p_h = float(dpg.get_value(self.canny_high_pct_id))
+                        p_l = float(dpg.get_value(self.canny_low_pct_id))
+                        high = max(float(np.percentile(mag, p_h)), mag.max() * 0.06, 1.0)
+                        low  = max(1.0, min(float(np.percentile(mag, p_l)), high - 1))
+                        low, high = int(low), int(high)
+                    else:
+                        low  = int(dpg.get_value(self.canny_low_id))
+                        high = int(dpg.get_value(self.canny_high_id))
+                        low, high = min(low, high), max(low, high)
+                        if low == high:
+                            high = low + 1
+                    try:
+                        dpg.set_value(self.canny_info_id, f"  low:{low}  high:{high}")
+                    except: pass
 
-            elif mode == "Laplacian (Roughness)":
-                # Laplacian doesn't take thresholds directly, uses kernel size
-                # We map p1 to kernel size (must be odd)
-                k = 1
-                if p1 > 50: k = 3
-                if p1 > 150: k = 5
-                result = cv2.Laplacian(gray, cv2.CV_64F, ksize=k)
-                result = np.absolute(result)
-                result = cv2.normalize(result, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+                result = cv2.Canny(gray, low, high,
+                                   apertureSize=aperture, L2gradient=True)
+
+                gap = int(dpg.get_value(self.canny_gap_id))
+                if gap > 0:
+                    k      = 2 * gap + 1
+                    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+                    result = cv2.morphologyEx(result, cv2.MORPH_CLOSE, kernel)
+
+            elif mode in ("Sobel (Gradients)", "Color Variation", "Laplacian (Roughness)"):
+                ksize = self._ksize_str_to_int(dpg.get_value(self.kernel_size_id))
+
+                if mode == "Sobel (Gradients)":
+                    mag    = self._sobel_mag_k(gray.astype(np.float64), ksize)
+                    result = self._full_normalize(mag)
+
+                elif mode == "Color Variation":
+                    if img_u.ndim == 3:
+                        ch_mags = [self._sobel_mag_k(img_u[:, :, c].astype(np.float64), ksize)
+                                   for c in range(3)]
+                        mag = np.max(np.stack(ch_mags, axis=2), axis=2)
+                    else:
+                        mag = self._sobel_mag_k(gray.astype(np.float64), ksize)
+                    result = self._full_normalize(mag)
+
+                elif mode == "Laplacian (Roughness)":
+                    lap    = cv2.Laplacian(gray, cv2.CV_64F, ksize=ksize)
+                    result = self._full_normalize(np.abs(lap))
 
             elif mode == "Morph Gradient (Outline)":
-                kernel = np.ones((3,3), np.uint8)
-                iter_count = max(1, int(p1 / 40))
-                result = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, kernel, iterations=iter_count)
+                radius = int(dpg.get_value(self.morph_radius_id))
+                iters  = int(dpg.get_value(self.morph_iters_id))
+                k      = 2 * radius + 1
+                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+                result = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, kernel,
+                                          iterations=iters)
 
             elif mode == "Neighbor Vote":
-                # center × Val2  minus  sum of 8 neighbors.
-                # Flat areas → result ≈ 0.  Edges → large positive or negative result.
-                # Take absolute value, normalize, output as brightness.
-                #
-                # Val 1 = threshold (0-255): results below this are crushed to black.
-                #         0 = show everything including noise. 10-30 = clean edges only.
-                # Val 2 = center weight (1-255, default 8 = balanced Laplacian).
-                #         8 = standard 8-neighbor Laplacian.
-                #         Higher = more sensitive, more noise. Lower = softer result.
-                g = gray.astype(np.float32)
+                g      = gray.astype(np.float32)
                 offsets = [(-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1)]
-                neighbor_sum = sum(
-                    np.roll(np.roll(g, dy, axis=0), dx, axis=1)
-                    for dy, dx in offsets
-                )
-                center_weight = float(max(1, p2))
-                laplacian = np.abs(g * center_weight - neighbor_sum)
-                # Threshold: crush noise floor to black, keep real edges
-                laplacian = np.clip(laplacian - p1, 0, None)
-                # Normalize to 0-255
-                mx = laplacian.max()
-                if mx > 0:
-                    laplacian = (laplacian / mx * 255)
-                result = laplacian.astype(np.uint8)
+                nsum   = sum(np.roll(np.roll(g, dy, 0), dx, 1) for dy, dx in offsets)
+                cw     = float(max(1, int(dpg.get_value(self.vote_center_id))))
+                floor  = float(int(dpg.get_value(self.vote_floor_id)))
+                lap    = np.abs(g * cw - nsum)
+                lap    = np.clip(lap - floor, 0, None)
+                mx     = lap.max()
+                result = (lap / mx * 255).astype(np.uint8) if mx > 0 else lap.astype(np.uint8)
 
-            elif mode == "Median Blur (Despeckle)":
-                # Must be odd
-                k = int(p1 / 30) * 2 + 1
-                if k < 1: k = 1
+            elif mode == "Median Blur (Smooth)":
+                k = int(dpg.get_value(self.median_k_id))
+                k = k if k % 2 == 1 else k + 1   # enforce odd
+                k = max(3, k)
                 result = cv2.medianBlur(gray, k)
 
-            # 3. OUTPUT
             if result is None:
-                # Fallback if logic failed
                 return input_image
-                
-            # Convert back to float 0.0-1.0 and stack to RGB
-            float_res = result.astype(np.float32) / 255.0
-            
-            # If result is single channel, stack it to 3
-            if len(float_res.shape) == 2:
-                return np.dstack((float_res, float_res, float_res))
-            return float_res
+
+            out = result.astype(np.float32) / 255.0
+            if out.ndim == 2:
+                out = np.dstack((out, out, out))
+            return out
 
         except Exception as e:
-            # DEBUG: Print error to terminal so we know why it failed
             print(f"EDGE NODE ERROR: {e}")
-            # Return a blank black image so the viewer updates (stops showing stale data)
+            import traceback; traceback.print_exc()
             h, w = input_image.shape[:2]
             return np.zeros((h, w, 3), dtype=np.float32)
 # --- TOOL 5: CROP (Region of Interest) ---
@@ -718,80 +1019,1017 @@ class ContourBlobNode(BaseNode):
         return out.astype(np.float32)
 
 
-# --- TOOL 7: DISTANCE FIELD ---
-class DistanceFieldNode(BaseNode):
+# --- MASK BORDER (neighbour-check boundary trace) ---
+class MaskBorderNode(BaseNode):
     """
-    Distance Field
-    --------------
-    Takes a binary (black & white) mask and outputs a gradient image where
-    each pixel's brightness = its distance from the nearest white edge.
-    Brighter = further inside a shape; black = on or outside the edge.
+    Mask Border
+    -----------
+    The simplest possible edge finder for B&W masks: for every white pixel,
+    check its neighbours — if any neighbour is black, that pixel is a border.
+    Much more reliable than Canny on clean masks because it needs no gradient
+    tuning and always gives you a crisp 1-pixel (or N-pixel) outline.
 
-    This is very useful when sent to the point cloud: instead of a flat
-    silhouette you get a domed or volumetric surface — the interior of
-    each form rises up like a hill.
+    HOW IT WORKS:
+      Inner  — keeps only the white pixels that touch a black neighbour.
+               Hollows out the white region; the ring sits just inside the
+               white shape.
+      Outer  — keeps only the black pixels that touch a white neighbour.
+               The ring sits just outside the white shape.
+      Both   — Inner + Outer: a ring centred exactly on the boundary.
 
     PARAMETERS:
-      Normalize     — rescale the output so the maximum distance = 1.0
-                      (recommended — keeps output in 0–1 range).
-      Invert        — flip so edges are bright and interiors are dark.
-      Threshold     — binarize the input at this level before running
-                      the transform (anything above → white).
+      Threshold  — binarises the input (anything above = white).
+      Thickness  — how many pixels wide the border ring is.
+      Edge Type  — Inner / Outer / Both (see above).
+      Invert     — swap white and black in the output.
     """
 
     def build_ui(self):
         self.input_id   = dpg.generate_uuid()
         self.output_id  = dpg.generate_uuid()
         self.thresh_id  = dpg.generate_uuid()
-        self.norm_id    = dpg.generate_uuid()
+        self.thick_id   = dpg.generate_uuid()
+        self.edge_id    = dpg.generate_uuid()
         self.invert_id  = dpg.generate_uuid()
 
         with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
             dpg.add_text("Mask In (B&W)")
 
         with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Mask Border")
+            dpg.add_combo(["Inner", "Outer", "Both"],
+                          label="Edge Type", default_value="Inner",
+                          width=100, tag=self.edge_id)
+            dpg.add_text("  Inner: ring inside white shapes\n"
+                         "  Outer: ring outside white shapes\n"
+                         "  Both:  centred on boundary",
+                         color=[120, 120, 120, 200])
+            dpg.add_slider_float(label="Threshold", default_value=0.5,
+                                 min_value=0.0, max_value=1.0, width=120,
+                                 tag=self.thresh_id)
+            dpg.add_slider_int(label="Thickness (px)", default_value=1,
+                               min_value=1, max_value=30, width=120,
+                               tag=self.thick_id)
+            dpg.add_checkbox(label="Invert", default_value=False,
+                             tag=self.invert_id)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Border Out")
+
+    def process(self, input_image):
+        if input_image is None:
+            return None
+        if self.is_bypassed():
+            return input_image
+
+        thresh = float(dpg.get_value(self.thresh_id))
+        thick  = int(dpg.get_value(self.thick_id))
+        edge   = dpg.get_value(self.edge_id)
+        invert = dpg.get_value(self.invert_id)
+
+        # Flatten to grayscale and binarise
+        if input_image.ndim == 3:
+            gray = np.mean(input_image[:, :, :3], axis=2)
+        else:
+            gray = input_image.copy()
+
+        binary = (gray > thresh).astype(np.uint8) * 255
+
+        # Build a square kernel of the requested thickness
+        k      = 2 * thick + 1
+        kernel = np.ones((k, k), np.uint8)
+
+        if edge == "Inner":
+            # White pixels that touch black: white minus eroded-white
+            eroded = cv2.erode(binary, kernel)
+            result = cv2.subtract(binary, eroded)
+
+        elif edge == "Outer":
+            # Black pixels that touch white: dilated-white minus white
+            dilated = cv2.dilate(binary, kernel)
+            result  = cv2.subtract(dilated, binary)
+
+        else:  # Both
+            # Classic morphological gradient: dilate minus erode
+            eroded  = cv2.erode(binary,  kernel)
+            dilated = cv2.dilate(binary, kernel)
+            result  = cv2.subtract(dilated, eroded)
+
+        out = result.astype(np.float32) / 255.0
+        if invert:
+            out = 1.0 - out
+        return np.dstack([out, out, out])
+
+
+# --- TOOL 7: DISTANCE FIELD ---
+class DistanceFieldNode(BaseNode):
+    """
+    Distance Field
+    --------------
+    Three modes:
+
+    Edge Glow      — halo/glow around edges of a B&W mask (use after Canny).
+    Interior Dome  — height gradient inside filled white shapes; great for
+                     volumetric point clouds (interior rises like a hill).
+    Color Distance — pick a target color; output = how far each pixel's color
+                     is from that target.  0 (black) = exact match,
+                     1 (white) = totally different.  Invert to get a bright
+                     selection mask for the chosen color region.
+
+    PARAMETERS (binary modes):
+      Threshold     — binarize input at this level before the transform.
+      Max Dist (px) — caps how far the glow/dome extends (0 = no cap).
+
+    PARAMETERS (Color Distance mode):
+      Target Color  — click the swatch to open the color picker.
+      Color Space   — LAB is perceptually uniform (recommended); RGB is faster.
+      Tolerance     — how quickly the mask falls off.  Low = tight selection
+                      (only near-exact matches are white); High = loose.
+
+    Shared:
+      Normalize     — rescale output so the brightest pixel = 1.0.
+      Invert        — flip the output (useful to turn a distance map into a
+                      selection mask).
+    """
+
+    def build_ui(self):
+        self.input_id        = dpg.generate_uuid()
+        self.output_id       = dpg.generate_uuid()
+        self.df_mode_id      = dpg.generate_uuid()
+        # binary mode controls
+        self.binary_grp_id   = dpg.generate_uuid()
+        self.thresh_id       = dpg.generate_uuid()
+        self.maxdist_id      = dpg.generate_uuid()
+        # color distance controls
+        self.color_grp_id    = dpg.generate_uuid()
+        self.target_color_id = dpg.generate_uuid()
+        self.color_space_id  = dpg.generate_uuid()
+        self.tolerance_id    = dpg.generate_uuid()
+        # shared
+        self.norm_id         = dpg.generate_uuid()
+        self.invert_id       = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image / Mask In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
             dpg.add_text("Distance Field")
-            dpg.add_slider_float(label="Threshold", default_value=0.1, max_value=1.0, width=120, tag=self.thresh_id)
-            dpg.add_checkbox(label="Normalize",  default_value=True,  tag=self.norm_id)
-            dpg.add_checkbox(label="Invert",     default_value=False, tag=self.invert_id)
+            dpg.add_combo(["Edge Glow", "Interior Dome", "Color Distance"],
+                          label="Mode", default_value="Edge Glow",
+                          width=150, tag=self.df_mode_id)
+
+            # Binary modes group (Edge Glow / Interior Dome)
+            with dpg.group(tag=self.binary_grp_id, show=True):
+                dpg.add_text("  Edge Glow: halo around edges\n"
+                             "  Interior Dome: height inside shapes",
+                             color=[120, 120, 120, 200])
+                dpg.add_slider_float(label="Threshold", default_value=0.1,
+                                     min_value=0.0, max_value=1.0,
+                                     width=120, tag=self.thresh_id)
+                dpg.add_slider_int(label="Max Distance (px)", default_value=30,
+                                   min_value=0, max_value=300,
+                                   width=120, tag=self.maxdist_id)
+                dpg.add_text("  0 = no cap", color=[120, 120, 120, 200])
+
+            # Color Distance group
+            with dpg.group(tag=self.color_grp_id, show=False):
+                dpg.add_text("  Target Color", color=[160, 160, 160, 200])
+                dpg.add_color_edit(default_value=[255, 255, 255, 255],
+                                   no_alpha=True, tag=self.target_color_id)
+                dpg.add_combo(["LAB", "RGB"],
+                              default_value="LAB", label="Color Space",
+                              width=100, tag=self.color_space_id)
+                dpg.add_slider_float(label="Tolerance", default_value=0.25,
+                                     min_value=0.01, max_value=1.0,
+                                     width=120, tag=self.tolerance_id)
+                dpg.add_text("  Low = tight  /  High = loose",
+                             color=[120, 120, 120, 200])
+
+            dpg.add_separator()
+            dpg.add_checkbox(label="Normalize", default_value=True,  tag=self.norm_id)
+            dpg.add_checkbox(label="Invert",    default_value=False, tag=self.invert_id)
 
         with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
             dpg.add_text("Distance Field Out")
+
+    def _on_mode_change(self, sender=None, app_data=None):
+        is_color = (dpg.get_value(self.df_mode_id) == "Color Distance")
+        dpg.configure_item(self.binary_grp_id, show=not is_color)
+        dpg.configure_item(self.color_grp_id,  show=is_color)
 
     def process(self, input_image):
         import cv2
         if input_image is None:
             return None
 
-        thresh  = dpg.get_value(self.thresh_id)
         do_norm = dpg.get_value(self.norm_id)
         invert  = dpg.get_value(self.invert_id)
+        df_mode = dpg.get_value(self.df_mode_id)
 
-        # Flatten to grayscale
+        # ---- Color Distance mode ----
+        if df_mode == "Color Distance":
+            rgba      = dpg.get_value(self.target_color_id)   # [r,g,b,a] 0-255
+            cspace    = dpg.get_value(self.color_space_id)
+            tolerance = float(dpg.get_value(self.tolerance_id))
+
+            img = np.clip(input_image.astype(np.float32), 0.0, 1.0)
+            if img.ndim == 2:
+                img = np.dstack([img, img, img])
+            elif img.shape[2] > 3:
+                img = img[:, :, :3]
+
+            tr, tg, tb = rgba[0] / 255.0, rgba[1] / 255.0, rgba[2] / 255.0
+
+            if cspace == "LAB":
+                img8   = (img * 255).astype(np.uint8)
+                lab    = cv2.cvtColor(img8, cv2.COLOR_RGB2Lab).astype(np.float32)
+                t8     = np.array([[[tr * 255, tg * 255, tb * 255]]], dtype=np.uint8)
+                t_lab  = cv2.cvtColor(t8, cv2.COLOR_RGB2Lab).astype(np.float32)[0, 0]
+                dL     = lab[:, :, 0] - t_lab[0]
+                da     = lab[:, :, 1] - t_lab[1]
+                db_    = lab[:, :, 2] - t_lab[2]
+                dist   = np.sqrt(dL**2 + da**2 + db_**2)
+                # LAB Euclidean max ≈ 200 (black→white across full gamut)
+                dist   = dist / (200.0 * tolerance)
+            else:  # RGB
+                dr   = img[:, :, 0] - tr
+                dg   = img[:, :, 1] - tg
+                db_  = img[:, :, 2] - tb
+                dist = np.sqrt(dr**2 + dg**2 + db_**2)
+                # RGB Euclidean max = sqrt(3) ≈ 1.732
+                dist = dist / (1.732 * tolerance)
+
+            dist = np.clip(dist, 0.0, 1.0)
+
+            if do_norm:
+                mx = dist.max()
+                if mx > 0:
+                    dist = dist / mx
+
+            if invert:
+                dist = 1.0 - dist
+
+            out = dist.astype(np.float32)
+            return np.dstack([out, out, out])
+
+        # ---- Binary distance transform modes ----
+        thresh   = dpg.get_value(self.thresh_id)
+        max_dist = int(dpg.get_value(self.maxdist_id))
+
         if len(input_image.shape) == 3:
             gray = np.mean(input_image[:, :, :3], axis=2)
         else:
-            gray = input_image
+            gray = input_image.copy()
 
-        # Binarize: pixels above threshold become white (255 for cv2)
         binary = (gray > thresh).astype(np.uint8) * 255
 
-        # Distance transform: each white pixel gets its distance to nearest black pixel
+        if df_mode == "Edge Glow":
+            binary = 255 - binary
+
         dist = cv2.distanceTransform(binary, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
 
-        # Normalize to 0–1
+        if max_dist > 0:
+            dist = np.clip(dist, 0.0, float(max_dist))
+
         if do_norm:
             max_val = dist.max()
             if max_val > 0:
                 dist = dist / max_val
         else:
-            # Cap at 1 so it stays in range
             dist = np.clip(dist, 0, 1)
 
         if invert:
             dist = 1.0 - dist
 
-        return dist.astype(np.float32)
+        out = dist.astype(np.float32)
+        if out.ndim == 2:
+            out = np.dstack((out, out, out))
+        return out
+
+
+# --- TOOL: FOG REVEAL ---
+class FogRevealNode(BaseNode):
+    """
+    Fog Reveal
+    ----------
+    Recovers scene detail hidden behind fog, haze, or translucent overlays.
+    Based on the observation that fog adds a uniform veil (the "airlight") and
+    attenuates the scene by a transmission factor T:
+
+        captured = scene × T + airlight × (1 - T)
+        →  scene = (captured - airlight) / T + airlight
+
+    TWO MODES:
+
+    Dark Channel Prior (automatic)
+        Estimates the fog layer without any colour picking.
+        Works by finding the minimum colour channel value in local patches —
+        in real scenes this "dark channel" is nearly black; fog raises it.
+        The patch size controls how locally the fog is estimated (larger =
+        smoother, smaller = more detailed but noisier).
+
+    Fog Colour Subtract (manual)
+        You pick the fog/haze colour (the pale tint of the fog itself —
+        often near-white, cool grey, or slightly warm).  The node estimates
+        the transmission from how much that colour has bled into the image,
+        then inverts it.  Good for artistic control and known fog colours.
+
+    OUTPUTS:
+        Revealed Image  — the recovered scene.
+        Fog Density Map — grayscale map: bright = thick fog / strong veil.
+                          Feed this to RegionApply or DistanceField to apply
+                          other effects only where fog is present.
+
+    PARAMETERS (shared):
+        Strength        — how aggressively to remove the fog (0 = off, 1 = full).
+        Trans. Floor    — minimum transmission allowed.  Raise if the result
+                          is noisy or over-brightened in dense fog areas.
+        Boost           — extra contrast stretch applied after removal.
+                          Pulls back detail that was compressed by the fog.
+
+    PARAMETERS (Dark Channel mode):
+        Patch Size      — local neighbourhood for dark channel estimation.
+                          Larger = smoother transition, smaller = finer detail.
+
+    PARAMETERS (Fog Colour mode):
+        Fog Colour      — click the swatch and pick the colour of the fog.
+    """
+
+    def build_ui(self):
+        self.input_id       = dpg.generate_uuid()
+        self.output_id      = dpg.generate_uuid()
+        self.trans_out_id   = dpg.generate_uuid()
+
+        self.mode_id        = dpg.generate_uuid()
+        self.strength_id    = dpg.generate_uuid()
+        self.trans_floor_id = dpg.generate_uuid()
+        self.boost_id       = dpg.generate_uuid()
+        self.iters_id       = dpg.generate_uuid()
+
+        # Dark Channel controls
+        self.dc_grp_id      = dpg.generate_uuid()
+        self.patch_id       = dpg.generate_uuid()
+
+        # Fog Colour controls
+        self.fc_grp_id      = dpg.generate_uuid()
+        self.fog_color_id   = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Fog Reveal")
+            dpg.add_combo(["Dark Channel Prior", "Fog Colour Subtract"],
+                          default_value="Dark Channel Prior",
+                          label="Mode", width=170, tag=self.mode_id)
+
+            # Dark Channel group
+            with dpg.group(tag=self.dc_grp_id, show=True):
+                dpg.add_slider_int(label="Patch Size", default_value=15,
+                                   min_value=3, max_value=61,
+                                   width=140, tag=self.patch_id)
+                dpg.add_text("  Larger = smoother fog estimate",
+                             color=[120, 120, 120, 200])
+
+            # Fog Colour group
+            with dpg.group(tag=self.fc_grp_id, show=False):
+                dpg.add_text("  Fog / Haze Colour", color=[160, 160, 160, 200])
+                dpg.add_color_edit(default_value=[220, 220, 220, 255],
+                                   no_alpha=True, tag=self.fog_color_id)
+                dpg.add_text("  Pick the pale tint of the fog itself",
+                             color=[120, 120, 120, 200])
+
+            dpg.add_separator()
+            dpg.add_slider_float(label="Strength", default_value=0.9,
+                                 min_value=0.0, max_value=1.0,
+                                 width=140, tag=self.strength_id)
+            dpg.add_slider_float(label="Trans. Floor", default_value=0.1,
+                                 min_value=0.01, max_value=0.9,
+                                 width=140, tag=self.trans_floor_id)
+            dpg.add_text("  Raise if result is noisy in dense fog",
+                         color=[120, 120, 120, 200])
+            dpg.add_slider_float(label="Boost", default_value=1.0,
+                                 min_value=1.0, max_value=4.0,
+                                 width=140, tag=self.boost_id)
+            dpg.add_text("  Contrast stretch after fog removal",
+                         color=[120, 120, 120, 200])
+            dpg.add_separator()
+            dpg.add_slider_int(label="Iterations", default_value=1,
+                               min_value=1, max_value=8,
+                               width=140, tag=self.iters_id)
+            dpg.add_text("  Each pass feeds result back as input",
+                         color=[120, 120, 120, 200])
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Revealed Image")
+
+        with dpg.node_attribute(tag=self.trans_out_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Fog Density Map")
+
+    def _on_mode_change(self, sender=None, app_data=None):
+        is_dc = (dpg.get_value(self.mode_id) == "Dark Channel Prior")
+        dpg.configure_item(self.dc_grp_id, show=is_dc)
+        dpg.configure_item(self.fc_grp_id, show=not is_dc)
+
+    def _dark_channel(self, img, patch):
+        """Minimum channel value in a local patch — the fog indicator."""
+        import cv2
+        min_ch = np.min(img, axis=2)                         # per-pixel min channel
+        kernel = np.ones((patch, patch), np.uint8)
+        return cv2.erode(min_ch, kernel)                     # local minimum (erosion)
+
+    def _estimate_airlight(self, img, dark):
+        """Pick airlight from the top 0.1% brightest dark-channel pixels."""
+        n_pixels = dark.size
+        n_top    = max(1, int(n_pixels * 0.001))
+        flat_idx = np.argsort(dark.ravel())[-n_top:]         # indices of brightest
+        h, w     = img.shape[:2]
+        rows     = flat_idx // w
+        cols     = flat_idx %  w
+        return img[rows, cols, :].max(axis=0)                # brightest RGB among them
+
+    def process(self, img):
+        import cv2
+        if img is None:
+            return None, None
+
+        if self.is_bypassed():
+            flat = np.zeros((img.shape[0], img.shape[1], 3), dtype=np.float32)
+            return img, flat
+
+        src = np.clip(img.astype(np.float32), 0.0, 1.0)
+        if src.ndim == 2:
+            src = np.dstack([src, src, src])
+        elif src.shape[2] > 3:
+            src = src[:, :, :3]
+
+        strength    = float(dpg.get_value(self.strength_id))
+        trans_floor = float(dpg.get_value(self.trans_floor_id))
+        boost       = float(dpg.get_value(self.boost_id))
+        mode        = dpg.get_value(self.mode_id)
+        iterations  = max(1, int(dpg.get_value(self.iters_id)))
+
+        if mode == "Dark Channel Prior":
+            patch = int(dpg.get_value(self.patch_id))
+            if patch % 2 == 0:
+                patch += 1
+            rgba = None
+        else:
+            rgba = dpg.get_value(self.fog_color_id)
+            patch = None
+
+        current     = src.copy()
+        t_smooth    = None
+
+        for _ in range(iterations):
+            if mode == "Dark Channel Prior":
+                dark   = self._dark_channel(current, patch)
+                A      = self._estimate_airlight(current, dark)
+                A_safe = np.maximum(A, 0.001)
+                dc_norm = np.min(current / A_safe[np.newaxis, np.newaxis, :], axis=2)
+                t_raw   = 1.0 - strength * dc_norm
+            else:
+                A      = np.array([rgba[0], rgba[1], rgba[2]], dtype=np.float32) / 255.0
+                A_safe = np.maximum(A, 0.001)
+                dc_norm = np.min(current / A_safe[np.newaxis, np.newaxis, :], axis=2)
+                t_raw   = 1.0 - strength * np.clip(dc_norm, 0.0, 1.0)
+
+            # Smooth transmission to reduce halo at hard edges
+            t_map    = np.clip(t_raw, trans_floor, 1.0).astype(np.float32)
+            t8       = (t_map * 255).astype(np.uint8)
+            t_smooth = cv2.bilateralFilter(t8, d=15, sigmaColor=75, sigmaSpace=75)
+            t_smooth = np.clip(t_smooth.astype(np.float32) / 255.0, trans_floor, 1.0)
+
+            # Scene recovery: J = (I - A) / t + A
+            t3      = t_smooth[:, :, np.newaxis]
+            current = (current - A[np.newaxis, np.newaxis, :]) / t3 + A[np.newaxis, np.newaxis, :]
+            current = np.clip(current, 0.0, 1.0)
+
+        # Optional boost applied once after all iterations
+        if boost > 1.0:
+            current = np.clip(current * boost, 0.0, 1.0)
+
+        # Fog density map from the final transmission pass
+        fog_density = 1.0 - t_smooth
+        fog_density = np.dstack([fog_density, fog_density, fog_density])
+
+        return current.astype(np.float32), fog_density.astype(np.float32)
+
+
+# --- TOOL: MULTI-SCALE RETINEX ---
+class MultiScaleRetinexNode(BaseNode):
+    """
+    Multi-Scale Retinex
+    -------------------
+    Separates an image into two layers:
+
+    Reflectance  — the "true" surface colour and texture, with fog, glare,
+                   shadows, and uneven lighting removed.  Excellent pre-edge
+                   input: structures that were hidden in the haze appear clearly.
+    Illumination — the low-frequency lighting pattern that was subtracted
+                   out.  Use as a mask to see WHERE the fog or glare was
+                   strongest.
+
+    Internally, MSR computes a weighted average of log-differences between
+    the image and Gaussian-blurred versions at three different scales:
+      Fine   ≈ local micro-contrast
+      Mid    ≈ regional shading
+      Coarse ≈ global fog / atmospheric haze
+
+    PARAMETERS:
+      Fine / Mid / Coarse — Gaussian sigma for each scale.
+      Gain / Offset       — scale and shift the reflectance output.
+      Normalize           — stretch reflectance to fill 0–1.
+    """
+
+    def build_ui(self):
+        self.input_id        = dpg.generate_uuid()
+        self.output_id       = dpg.generate_uuid()   # reflectance
+        self.illum_out_id    = dpg.generate_uuid()   # illumination
+
+        self.sigma_fine_id   = dpg.generate_uuid()
+        self.sigma_mid_id    = dpg.generate_uuid()
+        self.sigma_coarse_id = dpg.generate_uuid()
+        self.gain_id         = dpg.generate_uuid()
+        self.offset_id       = dpg.generate_uuid()
+        self.norm_id         = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Multi-Scale Retinex")
+            dpg.add_text("— Scales —", color=[160, 160, 160, 200])
+            dpg.add_slider_int(label="Fine",   tag=self.sigma_fine_id,
+                               default_value=15,  min_value=2,   max_value=100, width=130)
+            dpg.add_slider_int(label="Mid",    tag=self.sigma_mid_id,
+                               default_value=50,  min_value=10,  max_value=300, width=130)
+            dpg.add_slider_int(label="Coarse", tag=self.sigma_coarse_id,
+                               default_value=100, min_value=50,  max_value=500, width=130)
+            dpg.add_separator()
+            dpg.add_slider_float(label="Gain",   tag=self.gain_id,
+                                 default_value=1.0, min_value=0.1, max_value=5.0, width=130)
+            dpg.add_slider_float(label="Offset", tag=self.offset_id,
+                                 default_value=0.5, min_value=0.0, max_value=1.0, width=130)
+            dpg.add_checkbox(label="Normalize", tag=self.norm_id, default_value=True)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Reflectance")
+
+        with dpg.node_attribute(tag=self.illum_out_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Illumination Map")
+
+    def process(self, img):
+        import cv2
+        if img is None:
+            return None, None
+        if self.is_bypassed():
+            return img, np.zeros(img.shape[:2] + (3,), dtype=np.float32)
+
+        src = np.clip(img.astype(np.float32), 0.0, 1.0)
+        if src.ndim == 2:
+            src = np.dstack([src, src, src])
+        elif src.shape[2] > 3:
+            src = src[:, :, :3]
+
+        sigmas = [
+            max(2, int(dpg.get_value(self.sigma_fine_id))),
+            max(2, int(dpg.get_value(self.sigma_mid_id))),
+            max(2, int(dpg.get_value(self.sigma_coarse_id))),
+        ]
+        gain    = float(dpg.get_value(self.gain_id))
+        offset  = float(dpg.get_value(self.offset_id))
+        do_norm = dpg.get_value(self.norm_id)
+
+        log_src = np.log1p(src * 255.0)
+        msr_acc = np.zeros_like(log_src)
+
+        for sigma in sigmas:
+            blurred  = cv2.GaussianBlur(src, (0, 0), float(sigma))
+            msr_acc += log_src - np.log1p(blurred * 255.0)
+
+        msr_acc /= len(sigmas)
+
+        reflectance = msr_acc * gain + offset
+        if do_norm:
+            mn, mx = reflectance.min(), reflectance.max()
+            if mx > mn:
+                reflectance = (reflectance - mn) / (mx - mn)
+
+        reflectance  = np.clip(reflectance, 0.0, 1.0).astype(np.float32)
+
+        # Illumination: the coarse-scale blur approximates the lighting layer
+        illumination = cv2.GaussianBlur(src, (0, 0), float(sigmas[2]))
+        illumination = np.clip(illumination, 0.0, 1.0).astype(np.float32)
+
+        return reflectance, illumination
+
+
+# --- TOOL: DETAIL SEPARATION ---
+class DetailSeparationNode(BaseNode):
+    """
+    Detail Separation
+    -----------------
+    Splits an image into two layers via bilateral filtering:
+
+    Detail  — fine texture, micro-edges, subtle structure.  Everything that
+              varies at a small scale.  The large shapes and lighting are
+              subtracted out, leaving only structural information — great
+              input for edge detection or the point cloud.
+    Base    — large-scale shapes, tones, and colour.  The low-frequency
+              skeleton of the image, without fine texture.
+
+    Detail is centred at 0.5: values above 0.5 are brighter than the base
+    layer at that spot; values below 0.5 are darker.
+
+    PARAMETERS:
+      Base Radius   — bilateral filter neighbourhood size.  Larger = more
+                      texture ends up in the detail layer.
+      Colour σ      — how different in colour pixels can be and still be
+                      blended in the base.  Low = hard colour stops in base.
+      Detail Boost  — amplify the detail layer so subtle texture is visible.
+    """
+
+    def build_ui(self):
+        self.input_id     = dpg.generate_uuid()
+        self.detail_id    = dpg.generate_uuid()
+        self.base_id      = dpg.generate_uuid()
+        self.output_id    = self.detail_id   # alias for generic pipeline guard
+
+        self.radius_id    = dpg.generate_uuid()
+        self.color_sig_id = dpg.generate_uuid()
+        self.boost_id     = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Detail Separation")
+            dpg.add_slider_int(label="Base Radius", tag=self.radius_id,
+                               default_value=15, min_value=3, max_value=60, width=140)
+            dpg.add_slider_float(label="Colour σ", tag=self.color_sig_id,
+                                 default_value=75.0, min_value=5.0, max_value=200.0, width=140)
+            dpg.add_text("  Low = hard colour boundaries in base",
+                         color=[120, 120, 120, 200])
+            dpg.add_slider_float(label="Detail Boost", tag=self.boost_id,
+                                 default_value=2.0, min_value=1.0, max_value=8.0, width=140)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.detail_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Detail Layer")
+
+        with dpg.node_attribute(tag=self.base_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Base Layer")
+
+    def process(self, img):
+        import cv2
+        if img is None:
+            return None, None
+        if self.is_bypassed():
+            return img, img
+
+        src = np.clip(img.astype(np.float32), 0.0, 1.0)
+        if src.ndim == 2:
+            src = np.dstack([src, src, src])
+        elif src.shape[2] > 3:
+            src = src[:, :, :3]
+
+        radius    = max(1, int(dpg.get_value(self.radius_id)))
+        color_sig = float(dpg.get_value(self.color_sig_id))
+        boost     = float(dpg.get_value(self.boost_id))
+
+        src8  = (src * 255).astype(np.uint8)
+        base8 = cv2.bilateralFilter(src8, d=radius,
+                                    sigmaColor=color_sig, sigmaSpace=float(radius))
+        base   = base8.astype(np.float32) / 255.0
+        # Detail centred at 0.5 so both bright and dark residuals are visible
+        detail = np.clip((src - base) * boost + 0.5, 0.0, 1.0).astype(np.float32)
+        base   = np.clip(base, 0.0, 1.0).astype(np.float32)
+
+        return detail, base
+
+
+# --- TOOL: DIFFERENCE OF GAUSSIANS ---
+class DifferenceOfGaussiansNode(BaseNode):
+    """
+    Difference of Gaussians (DoG)
+    -----------------------------
+    A bandpass filter that isolates features within a specific SIZE range.
+    Subtracts two differently-blurred versions of the image:
+
+        DoG = Blur(inner σ) − Blur(outer σ)
+
+    Highlights structures LARGER than the inner blur but SMALLER than the
+    outer blur.  Use it to isolate "things of this scale" — ripples, a
+    particular texture, fog wisps, or objects of a known size — while
+    ignoring both smaller noise and larger shapes.
+
+    MODES:
+      Abs (both sides)    — |DoG|, shows both bright and dark features.
+      Raw (centred 0.5)   — signed result, dark side visible as shadow.
+      Zero-Cross (edges)  — only pixels at sign-change boundaries (LoG edges).
+                            Very clean, scale-specific edge map.
+
+    PARAMETERS:
+      Inner σ / Outer σ   — size range to isolate.  Outer must be larger.
+      Boost               — amplify the output.
+      Normalize           — stretch to fill 0–1.
+    """
+
+    def build_ui(self):
+        self.input_id  = dpg.generate_uuid()
+        self.output_id = dpg.generate_uuid()
+
+        self.inner_id  = dpg.generate_uuid()
+        self.outer_id  = dpg.generate_uuid()
+        self.boost_id  = dpg.generate_uuid()
+        self.mode_id   = dpg.generate_uuid()
+        self.norm_id   = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Difference of Gaussians")
+            dpg.add_slider_float(label="Inner σ", tag=self.inner_id,
+                                 default_value=1.0, min_value=0.5, max_value=50.0, width=130)
+            dpg.add_slider_float(label="Outer σ", tag=self.outer_id,
+                                 default_value=4.0, min_value=1.0, max_value=100.0, width=130)
+            dpg.add_text("  Outer must be larger than Inner",
+                         color=[120, 120, 120, 200])
+            dpg.add_slider_float(label="Boost", tag=self.boost_id,
+                                 default_value=3.0, min_value=1.0, max_value=20.0, width=130)
+            dpg.add_combo(["Abs (both sides)", "Raw (centred 0.5)", "Zero-Cross (edges)"],
+                          default_value="Abs (both sides)", label="Mode",
+                          width=160, tag=self.mode_id)
+            dpg.add_checkbox(label="Normalize", tag=self.norm_id, default_value=True)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("DoG Out")
+
+    def process(self, img):
+        import cv2
+        if img is None:
+            return None
+        if self.is_bypassed():
+            return img
+
+        src = np.clip(img.astype(np.float32), 0.0, 1.0)
+        gray = np.mean(src[:, :, :3], axis=2) if src.ndim == 3 else src.copy()
+
+        inner   = float(dpg.get_value(self.inner_id))
+        outer   = max(inner + 0.5, float(dpg.get_value(self.outer_id)))
+        boost   = float(dpg.get_value(self.boost_id))
+        mode    = dpg.get_value(self.mode_id)
+        do_norm = dpg.get_value(self.norm_id)
+
+        g1  = cv2.GaussianBlur(gray, (0, 0), inner)
+        g2  = cv2.GaussianBlur(gray, (0, 0), outer)
+        dog = g1 - g2
+
+        if mode == "Zero-Cross (edges)":
+            pos        = (dog > 0).astype(np.float32)
+            neighbor   = cv2.filter2D(pos, -1, np.ones((3, 3), np.float32))
+            zero_cross = ((pos > 0) & (neighbor < 9)) | ((pos == 0) & (neighbor > 0) & (neighbor < 9))
+            result     = zero_cross.astype(np.float32)
+        elif mode == "Abs (both sides)":
+            result = np.abs(dog) * boost
+        else:  # Raw
+            result = dog * boost + 0.5
+
+        if do_norm and mode != "Zero-Cross (edges)":
+            mn, mx = result.min(), result.max()
+            if mx > mn:
+                result = (result - mn) / (mx - mn)
+
+        result = np.clip(result, 0.0, 1.0).astype(np.float32)
+        return np.dstack([result, result, result])
+
+
+# --- TOOL: ANISOTROPIC DIFFUSION ---
+class AnisotropicDiffusionNode(BaseNode):
+    """
+    Anisotropic Diffusion (Perona-Malik)
+    ------------------------------------
+    An iterative filter that smooths WITHIN image regions while sharpening
+    ACROSS edges.  Unlike Gaussian blur (which softens everything equally),
+    this one "knows" where edges are and refuses to blur across them — so
+    real boundaries emerge crisper while flat areas get cleaner.
+
+    Very useful before edge detection: it removes noise and fine texture
+    below the Kappa threshold, leaving only the structure you actually want
+    to trace.  Also good for cleaning up fog-reveal output before thresholding.
+
+    PARAMETERS:
+      Iterations  — how many diffusion steps.  More = stronger smoothing.
+                    Start low (5–15) and increase until noise clears.
+      Kappa       — edge sensitivity (0–1).
+                    Low = only preserve very sharp transitions.
+                    High = preserve even gentle gradients.
+      Gamma       — step size per iteration (max 0.25 for stability).
+      Mode        — PM1 (exp decay, stronger edge lock) or
+                    PM2 (rational, wider preservation zone around edges).
+    """
+
+    def build_ui(self):
+        self.input_id  = dpg.generate_uuid()
+        self.output_id = dpg.generate_uuid()
+
+        self.iters_id  = dpg.generate_uuid()
+        self.kappa_id  = dpg.generate_uuid()
+        self.gamma_id  = dpg.generate_uuid()
+        self.mode_id   = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Anisotropic Diffusion")
+            dpg.add_slider_int(label="Iterations", tag=self.iters_id,
+                               default_value=10, min_value=1, max_value=50, width=130)
+            dpg.add_slider_float(label="Kappa", tag=self.kappa_id,
+                                 default_value=0.15, min_value=0.01, max_value=1.0, width=130)
+            dpg.add_text("  Low = only hard edges preserved\n"
+                         "  High = gentle gradients preserved",
+                         color=[120, 120, 120, 200])
+            dpg.add_slider_float(label="Gamma", tag=self.gamma_id,
+                                 default_value=0.2, min_value=0.05, max_value=0.25, width=130)
+            dpg.add_combo(["PM1 (exp)", "PM2 (rational)"],
+                          default_value="PM2 (rational)", label="Mode",
+                          width=120, tag=self.mode_id)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Diffused Out")
+
+    def process(self, img):
+        if img is None:
+            return None
+        if self.is_bypassed():
+            return img
+
+        src = np.clip(img.astype(np.float32), 0.0, 1.0)
+        if src.ndim == 2:
+            src = np.dstack([src, src, src])
+        elif src.shape[2] > 3:
+            src = src[:, :, :3]
+
+        iters = int(dpg.get_value(self.iters_id))
+        kappa = float(dpg.get_value(self.kappa_id))
+        gamma = float(dpg.get_value(self.gamma_id))
+        mode  = dpg.get_value(self.mode_id)
+
+        u = src.copy()
+        for _ in range(iters):
+            n = np.roll(u, -1, axis=0) - u
+            s = np.roll(u,  1, axis=0) - u
+            e = np.roll(u, -1, axis=1) - u
+            w = np.roll(u,  1, axis=1) - u
+            if mode == "PM1 (exp)":
+                cn = np.exp(-(n / kappa) ** 2)
+                cs = np.exp(-(s / kappa) ** 2)
+                ce = np.exp(-(e / kappa) ** 2)
+                cw = np.exp(-(w / kappa) ** 2)
+            else:
+                cn = 1.0 / (1.0 + (n / kappa) ** 2)
+                cs = 1.0 / (1.0 + (s / kappa) ** 2)
+                ce = 1.0 / (1.0 + (e / kappa) ** 2)
+                cw = 1.0 / (1.0 + (w / kappa) ** 2)
+            u = u + gamma * (cn*n + cs*s + ce*e + cw*w)
+
+        return np.clip(u, 0.0, 1.0).astype(np.float32)
+
+
+# --- TOOL: SOFTEN & DITHER ---
+class SoftenArtifactsNode(BaseNode):
+    """
+    Soften & Dither
+    ---------------
+    Reduces the "blocky voxel" and harsh-step artifacts that appear when
+    aggressive processing creates hard binary transitions — especially visible
+    in point clouds where pixel brightness drives height.
+
+    TWO TOOLS IN ONE:
+
+    Feather Hard Edges
+        Detects abrupt transitions (where pixels jump sharply) and applies
+        a smooth gradient across them.  Flat regions stay untouched.
+        A light Feather Radius (2–4) is usually enough to round off harsh
+        corners without losing real structure.
+
+    Dither (break up banding)
+        Adds a controlled pattern of noise to break up the stepped gradients
+        that cause cliff-edges in point clouds.  Two types:
+          Ordered (Bayer) — a precise regular pattern, nearly invisible at
+                            normal viewing distance, very accurate.
+          Random (Film)   — organic, irregular, looks like film grain.
+
+    PARAMETERS:
+      Feather Radius    — pixels to smooth across a hard step.  0 = off.
+      Edge Threshold    — only feather transitions sharper than this value.
+      Dither Amount     — strength of the noise pattern.  0 = off.
+      Dither Type       — Ordered Bayer / Random Film Grain.
+    """
+
+    def build_ui(self):
+        self.input_id       = dpg.generate_uuid()
+        self.output_id      = dpg.generate_uuid()
+
+        self.feather_id     = dpg.generate_uuid()
+        self.thresh_id      = dpg.generate_uuid()
+        self.dither_id      = dpg.generate_uuid()
+        self.dither_type_id = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image / Mask In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Soften & Dither")
+            dpg.add_separator()
+            dpg.add_text("— Feather Hard Edges —", color=[160, 160, 160, 200])
+            dpg.add_slider_int(label="Feather Radius", tag=self.feather_id,
+                               default_value=0, min_value=0, max_value=20, width=140)
+            dpg.add_slider_float(label="Edge Threshold", tag=self.thresh_id,
+                                 default_value=0.1, min_value=0.0, max_value=1.0, width=140)
+            dpg.add_text("  Only feather steps sharper than this",
+                         color=[120, 120, 120, 200])
+            dpg.add_separator()
+            dpg.add_text("— Dither (break up banding) —", color=[160, 160, 160, 200])
+            dpg.add_slider_float(label="Dither Amount", tag=self.dither_id,
+                                 default_value=0.0, min_value=0.0, max_value=0.5, width=140)
+            dpg.add_combo(["Ordered (Bayer)", "Random (Film Grain)"],
+                          default_value="Ordered (Bayer)", label="Dither Type",
+                          width=150, tag=self.dither_type_id)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Softened Out")
+
+    def process(self, img):
+        import cv2
+        if img is None:
+            return None
+        if self.is_bypassed():
+            return img
+
+        src = np.clip(img.astype(np.float32), 0.0, 1.0)
+        if src.ndim == 2:
+            src = np.dstack([src, src, src])
+        elif src.shape[2] > 3:
+            src = src[:, :, :3]
+
+        feather     = int(dpg.get_value(self.feather_id))
+        thresh      = float(dpg.get_value(self.thresh_id))
+        dither_amt  = float(dpg.get_value(self.dither_id))
+        dither_type = dpg.get_value(self.dither_type_id)
+
+        result = src.copy()
+
+        if feather > 0:
+            gray = np.mean(src[:, :, :3], axis=2)
+            gx   = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+            gy   = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+            grad = np.sqrt(gx**2 + gy**2)
+            edge_mask = (grad > thresh).astype(np.uint8)
+            k = feather * 2 + 1
+            edge_dilated = cv2.dilate(edge_mask, np.ones((k, k), np.uint8)).astype(np.float32)
+            blurred = cv2.GaussianBlur(result, (k, k), feather / 2.0)
+            m3      = edge_dilated[:, :, np.newaxis]
+            result  = result * (1.0 - m3) + blurred * m3
+
+        if dither_amt > 0:
+            h, w = result.shape[:2]
+            if dither_type == "Ordered (Bayer)":
+                bayer = np.array([
+                    [ 0, 32,  8, 40,  2, 34, 10, 42],
+                    [48, 16, 56, 24, 50, 18, 58, 26],
+                    [12, 44,  4, 36, 14, 46,  6, 38],
+                    [60, 28, 52, 20, 62, 30, 54, 22],
+                    [ 3, 35, 11, 43,  1, 33,  9, 41],
+                    [51, 19, 59, 27, 49, 17, 57, 25],
+                    [15, 47,  7, 39, 13, 45,  5, 37],
+                    [63, 31, 55, 23, 61, 29, 53, 21],
+                ], dtype=np.float32) / 64.0 - 0.5
+                reps_y  = h // 8 + 1
+                reps_x  = w // 8 + 1
+                pattern = np.tile(bayer, (reps_y, reps_x))[:h, :w]
+                noise   = pattern[:, :, np.newaxis] * dither_amt
+            else:
+                noise = (np.random.random((h, w, 1)) - 0.5) * dither_amt
+            result = np.clip(result + noise, 0.0, 1.0)
+
+        return result.astype(np.float32)
 
 
 # --- TOOL 8: INVERT ---
@@ -1103,6 +2341,186 @@ class UpscaleNode(BaseNode):
         uint8 = (img * 255).astype(np.uint8)
         up    = cv2.resize(uint8, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
         return up.astype(np.float32) / 255.0
+
+
+class EdgeGravityNode(BaseNode):
+    """
+    Edge Gravity — Watercolor Wash
+    -------------------------------
+    Warps the image so that content flows toward the boundaries defined by an
+    edge mask. Simulates the watercolor pigment-accumulation effect where paint
+    migrates from the interior of a wash toward the drying edges.
+
+    THREE INPUTS:
+      Image      — the colour content to warp (e.g. your source photo)
+      Edge Mask  — thin boundary lines: WHAT the pixels flow toward.
+                   Feed from an Edge Finder or Mask Border node.
+      Draw Zone  — filled solid region: WHERE the pull is allowed.
+                   Feed from a Threshold / Color Mask node.
+                   Outside this zone the image passes through untouched.
+                   Leave unconnected to let the effect apply everywhere.
+
+    PARAMETERS:
+      Draw Strength — pixels of displacement at maximum pull.
+                      Low (2–5): subtle darkening. High (20–40): strong bloom.
+      Magnetism     — how deep into the interior the pull reaches.
+                      Low (5–15): tight crisp edge band.
+                      High (60–150): broad wash from far inside.
+      Edge Thresh   — brightness cutoff for the Edge Mask input.
+      Iterations    — repeat the warp N times for more intense build-up.
+
+    WORKFLOW:
+      Threshold Node  → Draw Zone  (filled mask = allowed area)
+      Mask Border Node → Edge Mask (boundary lines = attractor)
+      Image Loader    → Image      (colour content to flow)
+      → Viewer / accumulator / further processing
+    """
+
+    def build_ui(self):
+        self.img_id       = dpg.generate_uuid()
+        self.edge_id      = dpg.generate_uuid()
+        self.zone_id      = dpg.generate_uuid()
+        self.output_id    = dpg.generate_uuid()
+        self.strength_id  = dpg.generate_uuid()
+        self.magnet_id    = dpg.generate_uuid()
+        self.thresh_id    = dpg.generate_uuid()
+        self.iters_id     = dpg.generate_uuid()
+        self.deepen_id    = dpg.generate_uuid()
+        self.fade_id      = dpg.generate_uuid()
+        self.ramp_mode_id = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.img_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image")
+
+        with dpg.node_attribute(tag=self.edge_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Edge Mask  (boundary attractor)")
+
+        with dpg.node_attribute(tag=self.zone_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Draw Zone  (filled mask, optional)")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Edge Gravity")
+            dpg.add_slider_float(label="Draw Strength", default_value=8.0,
+                                 min_value=0.0, max_value=50.0, width=140, tag=self.strength_id)
+            dpg.add_slider_float(label="Magnetism",     default_value=30.0,
+                                 min_value=1.0, max_value=200.0, width=140, tag=self.magnet_id)
+            dpg.add_slider_float(label="Edge Thresh",   default_value=0.1,
+                                 min_value=0.01, max_value=0.9, width=140, tag=self.thresh_id)
+            dpg.add_slider_int(  label="Iterations",    default_value=1,
+                                 min_value=1, max_value=6, width=140, tag=self.iters_id)
+            dpg.add_separator()
+            dpg.add_text("— Color Effect —", color=[160, 160, 160, 200])
+            dpg.add_combo(["Watercolor Ramp", "Uniform Boost"],
+                          default_value="Watercolor Ramp", label="Mode",
+                          width=140, tag=self.ramp_mode_id)
+            dpg.add_text("  Ramp: edge=dark+saturated, centre=washed\n"
+                         "  Uniform: flat boost across whole zone",
+                         color=[120, 120, 120, 200])
+            dpg.add_slider_float(label="Edge Deepen",   default_value=0.0,
+                                 min_value=0.0, max_value=1.0, width=140, tag=self.deepen_id)
+            dpg.add_slider_float(label="Center Fade",   default_value=0.0,
+                                 min_value=0.0, max_value=1.0, width=140, tag=self.fade_id)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Warped Out")
+
+    # ------------------------------------------------------------------
+    def process(self, img_in, edge_in, zone_in=None):
+        if img_in is None:
+            return None
+
+        img = np.clip(img_in.astype(np.float32), 0.0, 1.0)
+        if img.ndim == 2:
+            img = np.dstack([img, img, img])
+        elif img.ndim != 3:
+            return None
+        if img.shape[2] > 3:
+            img = img[:, :, :3]
+
+        # Edge mask — the attractor boundary
+        if edge_in is not None:
+            edge = edge_in.astype(np.float32)
+            if edge.ndim == 3:
+                edge = np.max(edge, axis=2)
+        else:
+            R, G, B = img[:,:,0], img[:,:,1], img[:,:,2]
+            edge = 0.299*R + 0.587*G + 0.114*B
+
+        strength = float(dpg.get_value(self.strength_id))
+        magnet   = max(float(dpg.get_value(self.magnet_id)), 1.0)
+        thresh   = float(dpg.get_value(self.thresh_id))
+        iters    = int(dpg.get_value(self.iters_id))
+
+        if strength < 0.01:
+            return img.astype(np.float32)
+
+        # Distance field from edge mask
+        binary_edges  = (edge > thresh).astype(np.uint8)
+        interior_mask = ((1 - binary_edges) * 255).astype(np.uint8)
+        dist          = cv2.distanceTransform(interior_mask, cv2.DIST_L2, 5)
+
+        # Gradient points AWAY from nearest edge; sampling in that direction
+        # at edge positions pulls interior colour toward the boundary.
+        dy_grad, dx_grad = np.gradient(dist)
+        grad_mag = np.sqrt(dx_grad**2 + dy_grad**2) + 1e-6
+        dx_unit  = (dx_grad / grad_mag).astype(np.float32)
+        dy_unit  = (dy_grad / grad_mag).astype(np.float32)
+
+        pull   = (strength * np.exp(-dist / magnet)).astype(np.float32)
+        disp_x = pull * dx_unit
+        disp_y = pull * dy_unit
+
+        h, w = img.shape[:2]
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        map_x = np.clip(xx + disp_x, 0.0, w - 1.0)
+        map_y = np.clip(yy + disp_y, 0.0, h - 1.0)
+
+        current = img.copy()
+        for _ in range(iters):
+            current = cv2.remap(current, map_x, map_y,
+                                cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+
+        # Color effect — darken at edges and/or wash out the centre.
+        deepen    = float(dpg.get_value(self.deepen_id))
+        fade      = float(dpg.get_value(self.fade_id))
+        ramp_mode = dpg.get_value(self.ramp_mode_id)
+
+        if deepen > 0.0 or fade > 0.0:
+            # edge_prox: 1 at boundary, 0 deep inside (same decay as the warp)
+            edge_prox = np.exp(-dist / magnet).astype(np.float32)
+
+            if ramp_mode == "Watercolor Ramp":
+                ep3 = edge_prox[:, :, np.newaxis]
+                cp3 = (1.0 - edge_prox)[:, :, np.newaxis]
+                if deepen > 0.0:
+                    # Darken right at the edge — pigment concentration
+                    current = current * np.clip(1.0 - ep3 * deepen, 0.0, 1.0)
+                if fade > 0.0:
+                    # Push centre toward white — diluted wash in the middle
+                    current = current + cp3 * fade * (1.0 - current)
+            else:  # Uniform Boost
+                # Apply both values flat across the whole zone — no gradient
+                if deepen > 0.0:
+                    current = current * np.clip(1.0 - deepen, 0.0, 1.0)
+                if fade > 0.0:
+                    current = current + fade * (1.0 - current)
+
+            current = np.clip(current, 0.0, 1.0)
+
+        # Draw Zone — gate where the effect is applied.
+        # Outside the zone the original image passes through unchanged.
+        if zone_in is not None:
+            zone = zone_in.astype(np.float32)
+            if zone.ndim == 3:
+                zone = np.max(zone, axis=2)
+            if zone.shape != (h, w):
+                zone = cv2.resize(zone, (w, h), interpolation=cv2.INTER_LINEAR)
+            zone3   = np.dstack([zone, zone, zone])
+            current = img * (1.0 - zone3) + current * zone3
+
+        return np.clip(current, 0.0, 1.0).astype(np.float32)
 
 
 class OuterShellNode(BaseNode):
@@ -1680,3 +3098,329 @@ class PingPongNode(BaseNode):
 
         out = result.astype(np.float32) / 255.0
         return np.dstack([out, out, out])
+
+
+class FrameRampNode(BaseNode):
+    """
+    Frame Ramp
+    ----------
+    Linearly interpolates one image adjustment from a Start value to an End
+    value across a range of frames.  Perfect for sunrise / sunset shoots where
+    you need gamma or brightness to drift slowly over hundreds of frames.
+
+    HOW IT WORKS:
+      Set Start Frame and End Frame to the frame numbers where you want the
+      effect to begin and finish.  Before Start Frame the value stays at
+      Start Value; after End Frame it stays at End Value.
+
+    ADJUSTMENTS:
+      Gamma   — power curve (>1 darkens, <1 lightens mid-tones).
+                Use to compensate for rising/falling exposure.
+      Exposure — multiply (>1 brighter, <1 darker). Like the exposure
+                dial on a camera.
+      Brightness — add a flat offset (positive = lighter, negative = darker).
+      Contrast  — stretches values away from 0.5.  >1 = more contrast,
+                <1 = washed out.  1.0 = no change.
+      Saturation — multiplies colour vividness in HSV space.
+                0 = greyscale, 1 = unchanged, >1 = oversaturated.
+
+    READING THE DISPLAY:
+      The "Frame N  val=X.XX" label shows the exact value being applied on
+      the current frame — handy to confirm the ramp is working.
+
+    TIPS:
+      - Chain multiple Frame Ramp nodes for independent gamma + saturation ramps.
+      - The Bypass checkbox passes the image through untouched.
+    """
+
+    def build_ui(self):
+        self.input_id   = dpg.generate_uuid()
+        self.output_id  = dpg.generate_uuid()
+        self.mode_id    = dpg.generate_uuid()
+        self.sf_id      = dpg.generate_uuid()
+        self.ef_id      = dpg.generate_uuid()
+        self.sv_id      = dpg.generate_uuid()
+        self.ev_id      = dpg.generate_uuid()
+        self.info_id    = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Frame Ramp")
+            dpg.add_separator()
+            dpg.add_combo(
+                ["Gamma", "Exposure", "Brightness", "Contrast", "Saturation"],
+                default_value="Gamma", width=140, tag=self.mode_id,
+                label="Adjustment"
+            )
+            dpg.add_separator()
+            dpg.add_input_int(label="Start Frame", default_value=0,   width=100, tag=self.sf_id)
+            dpg.add_input_int(label="End Frame",   default_value=300, width=100, tag=self.ef_id)
+            dpg.add_separator()
+            dpg.add_drag_float(label="Start Value", default_value=1.0,
+                               speed=0.005, width=100, tag=self.sv_id)
+            dpg.add_drag_float(label="End Value",   default_value=0.5,
+                               speed=0.005, width=100, tag=self.ev_id)
+            dpg.add_separator()
+            dpg.add_text("Frame —  val=—", tag=self.info_id, color=[180, 220, 180, 255])
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Adjusted Out")
+
+    def _interp(self):
+        sf = int(dpg.get_value(self.sf_id))
+        ef = int(dpg.get_value(self.ef_id))
+        sv = float(dpg.get_value(self.sv_id))
+        ev = float(dpg.get_value(self.ev_id))
+        f  = BaseNode._current_frame
+        if ef <= sf:
+            t = 1.0
+        else:
+            t = max(0.0, min(1.0, (f - sf) / (ef - sf)))
+        return sv + t * (ev - sv), f
+
+    def process(self, img):
+        if img is None:
+            return None
+        if self.is_bypassed():
+            return img
+
+        val, frame = self._interp()
+        mode = dpg.get_value(self.mode_id)
+
+        try:
+            dpg.set_value(self.info_id, f"Frame {frame}  val={val:.3f}")
+        except Exception:
+            pass
+
+        img = np.clip(img, 0.0, 1.0).astype(np.float32)
+
+        if mode == "Gamma":
+            val = max(val, 0.01)
+            return np.clip(np.power(img, val), 0, 1)
+
+        elif mode == "Exposure":
+            return np.clip(img * val, 0, 1)
+
+        elif mode == "Brightness":
+            return np.clip(img + val, 0, 1)
+
+        elif mode == "Contrast":
+            # Scale around 0.5
+            return np.clip((img - 0.5) * val + 0.5, 0, 1)
+
+        elif mode == "Saturation":
+            if img.ndim == 2:
+                return img  # grayscale, no-op
+            img8 = (img * 255).astype(np.uint8)
+            hsv  = cv2.cvtColor(img8, cv2.COLOR_RGB2HSV).astype(np.float32)
+            hsv[:, :, 1] = np.clip(hsv[:, :, 1] * val, 0, 255)
+            out8 = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB)
+            return out8.astype(np.float32) / 255.0
+
+        return img
+
+
+class PhotoAdjustNode(BaseNode):
+    """
+    Photo Adjust
+    ------------
+    Quick one-stop adjustment node — the equivalent of the basic sliders in
+    Lightroom or Camera Raw.  All controls are independent and stack in order:
+    Exposure → Contrast → Brightness → Saturation → Hue Shift.
+
+    CONTROLS:
+      Exposure    Multiply (like the camera exposure dial).
+                  1.0 = unchanged.  2.0 = one stop up.  0.5 = one stop down.
+
+      Contrast    Stretch values away from 0.5.
+                  1.0 = unchanged.  >1 = punchy.  <1 = flat/milky.
+
+      Brightness  Flat additive offset applied after contrast.
+                  0.0 = unchanged.  Positive = lighter.  Negative = darker.
+
+      Saturation  Multiplies colour vividness (HSV S channel).
+                  1.0 = unchanged.  0 = greyscale.  >1 = oversaturated.
+
+      Hue Shift   Rotates all hues by this many degrees (-180 to +180).
+                  0 = unchanged.
+
+    TIPS:
+      - Ctrl+Click any slider to type an exact value.
+      - Bypass checkbox passes the image through completely untouched.
+      - Chain with a Frame Ramp node upstream to animate these values
+        across a shoot.
+    """
+
+    def build_ui(self):
+        self.input_id   = dpg.generate_uuid()
+        self.output_id  = dpg.generate_uuid()
+        self.exp_id     = dpg.generate_uuid()
+        self.con_id     = dpg.generate_uuid()
+        self.brt_id     = dpg.generate_uuid()
+        self.sat_id     = dpg.generate_uuid()
+        self.hue_id     = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Photo Adjust")
+            dpg.add_separator()
+            dpg.add_slider_float(label="Exposure",   tag=self.exp_id,
+                                 default_value=1.0, min_value=0.0, max_value=4.0,  width=150)
+            dpg.add_slider_float(label="Contrast",   tag=self.con_id,
+                                 default_value=1.0, min_value=0.0, max_value=4.0,  width=150)
+            dpg.add_slider_float(label="Brightness", tag=self.brt_id,
+                                 default_value=0.0, min_value=-1.0, max_value=1.0, width=150)
+            dpg.add_separator()
+            dpg.add_slider_float(label="Saturation", tag=self.sat_id,
+                                 default_value=1.0, min_value=0.0, max_value=4.0,  width=150)
+            dpg.add_slider_float(label="Hue Shift",  tag=self.hue_id,
+                                 default_value=0.0, min_value=-180.0, max_value=180.0, width=150)
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Adjusted Out")
+
+    def process(self, img):
+        if img is None:
+            return None
+        if self.is_bypassed():
+            return img
+
+        out = np.clip(img, 0.0, 1.0).astype(np.float32)
+
+        exp = float(dpg.get_value(self.exp_id))
+        con = float(dpg.get_value(self.con_id))
+        brt = float(dpg.get_value(self.brt_id))
+        sat = float(dpg.get_value(self.sat_id))
+        hue = float(dpg.get_value(self.hue_id))
+
+        # Exposure
+        if exp != 1.0:
+            out = np.clip(out * exp, 0, 1)
+
+        # Contrast (pivot at 0.5)
+        if con != 1.0:
+            out = np.clip((out - 0.5) * con + 0.5, 0, 1)
+
+        # Brightness
+        if brt != 0.0:
+            out = np.clip(out + brt, 0, 1)
+
+        # Saturation / Hue Shift — work in HSV
+        if sat != 1.0 or hue != 0.0:
+            if out.ndim == 3:
+                out8 = (out * 255).astype(np.uint8)
+                hsv  = cv2.cvtColor(out8, cv2.COLOR_RGB2HSV).astype(np.float32)
+                if hue != 0.0:
+                    hsv[:, :, 0] = (hsv[:, :, 0] + hue / 2.0) % 180.0
+                if sat != 1.0:
+                    hsv[:, :, 1] = np.clip(hsv[:, :, 1] * sat, 0, 255)
+                out = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB).astype(np.float32) / 255.0
+
+        return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Rotate / Flip
+# ─────────────────────────────────────────────────────────────────────────────
+
+class RotateFlipNode(BaseNode):
+    """
+    Rotate / Flip
+    -------------
+    Rotates or flips the image.
+
+    90° / 180° / 270°  — lossless snap rotations (no interpolation).
+    Flip H / Flip V / Flip Both — mirror axes, also lossless.
+    Arbitrary           — rotate by any angle.  'Expand Canvas' grows the
+                          output to fit the full rotated frame with no
+                          clipping.  'Crop to Original' keeps the original
+                          dimensions and fills empty corners with black.
+    """
+
+    def build_ui(self):
+        self.input_id   = dpg.generate_uuid()
+        self.output_id  = dpg.generate_uuid()
+        self.mode_id    = dpg.generate_uuid()
+        self.arb_grp_id = dpg.generate_uuid()
+        self.angle_id   = dpg.generate_uuid()
+        self.expand_id  = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Rotate / Flip")
+            dpg.add_combo(
+                ["90° CW", "90° CCW", "180°", "Flip H", "Flip V", "Flip Both", "Arbitrary"],
+                default_value="90° CW", width=150, tag=self.mode_id
+            )
+            with dpg.group(tag=self.arb_grp_id, show=False):
+                dpg.add_slider_float(label="Angle", default_value=0.0,
+                                     min_value=-180.0, max_value=180.0,
+                                     width=150, tag=self.angle_id)
+                dpg.add_checkbox(label="Expand Canvas",
+                                 default_value=True, tag=self.expand_id)
+                dpg.add_text("  Expand = no cropping",
+                             color=[120, 120, 120, 200])
+
+        self.add_bypass_control()
+
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Image Out")
+
+    def _on_mode_change(self):
+        dpg.configure_item(self.arb_grp_id,
+                           show=(dpg.get_value(self.mode_id) == "Arbitrary"))
+
+    def process(self, input_image):
+        if input_image is None:
+            return None
+        if self.is_bypassed():
+            return input_image
+
+        mode = dpg.get_value(self.mode_id)
+        img  = np.clip(input_image, 0.0, 1.0).astype(np.float32)
+
+        if mode == "90° CW":
+            return np.rot90(img, k=-1).copy()
+        if mode == "90° CCW":
+            return np.rot90(img, k=1).copy()
+        if mode == "180°":
+            return np.rot90(img, k=2).copy()
+        if mode == "Flip H":
+            return np.fliplr(img).copy()
+        if mode == "Flip V":
+            return np.flipud(img).copy()
+        if mode == "Flip Both":
+            return np.flipud(np.fliplr(img)).copy()
+
+        # Arbitrary rotation
+        angle  = float(dpg.get_value(self.angle_id))
+        expand = dpg.get_value(self.expand_id)
+        h, w   = img.shape[:2]
+        cx, cy = w / 2.0, h / 2.0
+        M      = cv2.getRotationMatrix2D((cx, cy), angle, 1.0)
+
+        if expand:
+            cos    = abs(M[0, 0])
+            sin    = abs(M[0, 1])
+            new_w  = int(h * sin + w * cos)
+            new_h  = int(h * cos + w * sin)
+            M[0, 2] += new_w / 2.0 - cx
+            M[1, 2] += new_h / 2.0 - cy
+            out_size = (new_w, new_h)
+        else:
+            out_size = (w, h)
+
+        return cv2.warpAffine(img, M, out_size,
+                              flags=cv2.INTER_LINEAR,
+                              borderMode=cv2.BORDER_CONSTANT,
+                              borderValue=0).astype(np.float32)

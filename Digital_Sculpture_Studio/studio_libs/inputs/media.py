@@ -4,117 +4,201 @@ import numpy as np
 import os
 import glob
 import time
+import threading
 from ..base import BaseNode
 
 class VideoLoaderNode(BaseNode):
     """
     Video File Loader
     -----------------
-    Loads a video file (MP4, MOV, AVI, etc.) and feeds frames into the pipeline.
+    Loads a video file (MP4, MOV, AVI, MKV, M4V) and feeds frames into
+    the pipeline.  Click Browse to pick a file — the path is saved with
+    your workspace and reloads automatically next session.
 
-    FRAME SLIDER — scrub to any frame manually.
-    PLAY         — plays back in real time at the rate set in the pipeline.
-    LOOP         — when the last frame is reached, jump back to the start.
+    PLAY   — starts playback frame by frame.
+    LOOP   — jumps back to the start when the last frame is reached.
+    Frame  — scrub to any frame manually.
 
     BATCH PROCESSING:
-      Set Start, End, and Step frames, then click RUN BATCH to process
-      every Nth frame through the full pipeline. Any connected Image
-      Exporter or PLY Exporter will save one file per frame automatically.
+      Set Start, End, and Step, then click RUN BATCH to push every Nth
+      frame through the full pipeline.  Connected exporters will save one
+      file per frame automatically.
 
     TIP: Hit [ Reset Frame ] on the top bar to jump all loaders back to
     frame 0 without touching the node.
     """
+
     def build_ui(self):
-        self.output_id = dpg.generate_uuid()
-        self.path_id = dpg.generate_uuid()
-        self.scrub_id = dpg.generate_uuid()
-        self.info_id = dpg.generate_uuid()
-        self.play_id = dpg.generate_uuid()
-
-        self.group_batch_id = dpg.generate_uuid()
+        self.output_id     = dpg.generate_uuid()
+        self.dialog_tag    = dpg.generate_uuid()
+        self.video_path_id = dpg.generate_uuid()   # hidden — session save
+        self.info_id       = dpg.generate_uuid()
+        self.scrub_id      = dpg.generate_uuid()
+        self.play_id       = dpg.generate_uuid()
+        self.loop_id       = dpg.generate_uuid()
         self.batch_start_id = dpg.generate_uuid()
-        self.batch_end_id = dpg.generate_uuid()
-        self.batch_step_id = dpg.generate_uuid()
-        self.batch_btn_id = dpg.generate_uuid()
+        self.batch_end_id   = dpg.generate_uuid()
+        self.batch_step_id  = dpg.generate_uuid()
+        self.batch_btn_id   = dpg.generate_uuid()
 
-        # 1. OUTPUT (Top)
         with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
             dpg.add_text("Image Stream Out")
 
-        # 2. FILE LOAD
         with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
-            dpg.add_text("Video Source:")
-            dpg.add_input_text(default_value="my_video.mp4", width=150, tag=self.path_id)
-            dpg.add_button(label="Load Video", callback=self.load_video)
+            dpg.add_text("Video Source")
+            dpg.add_text("No video loaded", tag=self.info_id)
+            dpg.add_button(label="Browse...", callback=self._open_dialog)
+
+        # Hidden path field so session manager can save & restore it
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_input_text(
+                label="Video Path",
+                default_value="",
+                width=1, show=False,
+                tag=self.video_path_id
+            )
+
+        # File picker dialog (video files)
+        with dpg.file_dialog(
+            directory_selector=False,
+            show=False,
+            callback=self._on_file_selected,
+            tag=self.dialog_tag,
+            width=560, height=420
+        ):
+            for _ext in (".mp4", ".MP4", ".mov", ".MOV", ".avi", ".AVI",
+                         ".mkv", ".MKV", ".m4v", ".M4V"):
+                dpg.add_file_extension(_ext, color=[100, 200, 100, 255])
+            dpg.add_file_extension("", color=[180, 180, 180, 255])  # all files
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_checkbox(label="PLAY",  tag=self.play_id)
+            dpg.add_checkbox(label="Loop",  tag=self.loop_id, default_value=True)
+            dpg.add_slider_int(label="Frame", default_value=0, max_value=100,
+                               width=140, tag=self.scrub_id)
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
             dpg.add_separator()
-            dpg.add_combo(["Single Frame Test", "Batch Processing"], default_value="Single Frame Test", width=150, callback=self.toggle_mode)
-
-        # 3. PLAY & SCRUB
-        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
-            dpg.add_checkbox(label="PLAY VIDEO", tag=self.play_id)
-            dpg.add_slider_int(label="Frame", default_value=0, max_value=100, width=120, tag=self.scrub_id)
-            dpg.add_text("No Video Loaded", tag=self.info_id)
-
-        # 4. BATCH SETTINGS (FIXED NESTING)
-        # We create a Shelf (Attribute) FIRST...
-        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
-            # ...THEN we put the hidden box (Group) on the shelf.
-            with dpg.group(tag=self.group_batch_id, show=False):
-                dpg.add_separator()
-                dpg.add_text("--- BATCH SETTINGS ---")
-                dpg.add_input_int(label="Start Frame", default_value=0, width=100, tag=self.batch_start_id)
-                dpg.add_input_int(label="End Frame", default_value=100, width=100, tag=self.batch_end_id)
-                dpg.add_input_int(label="Step", default_value=1, min_value=1, width=100, tag=self.batch_step_id)
-                dpg.add_button(label="RUN BATCH >", tag=self.batch_btn_id)
+            dpg.add_text("--- BATCH ---")
+            dpg.add_input_int(label="Start", default_value=0,   width=100, tag=self.batch_start_id)
+            dpg.add_input_int(label="End",   default_value=100, width=100, tag=self.batch_end_id)
+            dpg.add_input_int(label="Step",  default_value=1, min_value=1, width=100, tag=self.batch_step_id)
+            dpg.add_button(label="RUN BATCH >", tag=self.batch_btn_id)
 
         self.cap = None
         self.total_frames = 0
+        self._cap_lock = threading.Lock()   # cv2.VideoCapture is not thread-safe
 
-    def toggle_mode(self, sender, mode_name):
-        if dpg.does_item_exist(self.group_batch_id):
-            if mode_name == "Batch Processing":
-                dpg.configure_item(self.group_batch_id, show=True)
-            else:
-                dpg.configure_item(self.group_batch_id, show=False)
+    # ------------------------------------------------------------------
+    # File picker
 
-    def load_video(self, sender, data):
-        path = dpg.get_value(self.path_id)
-        self.cap = cv2.VideoCapture(str(path))
-        
-        if self.cap.isOpened():
-            f_count = self.cap.get(cv2.CAP_PROP_FRAME_COUNT)
-            self.total_frames = int(f_count)
-            if self.total_frames > 0:
-                dpg.configure_item(self.scrub_id, max_value=self.total_frames-1)
-                if dpg.does_item_exist(self.batch_end_id):
-                    dpg.set_value(self.batch_end_id, int(self.total_frames-1))
-                dpg.set_value(self.info_id, f"Loaded: {self.total_frames} Frames")
-        else:
-            dpg.set_value(self.info_id, "Error: Check Path")
-            self.cap = None
+    def _open_dialog(self, sender=None, data=None):
+        dpg.show_item(self.dialog_tag)
+
+    def _on_file_selected(self, sender, app_data):
+        path = app_data.get("file_path_name", "")
+        if path:
+            self._load_video(path)
+
+    def _load_video(self, path):
+        cap = cv2.VideoCapture(path)
+        if not cap.isOpened():
+            cap.release()
+            dpg.set_value(self.info_id, "Error: could not open file")
+            return
+
+        f_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+
+        # Some codecs (many MOV containers) report 0 — count manually.
+        # We cap the scan at 5 000 frames to keep startup fast.
+        if f_count <= 0:
+            dpg.set_value(self.info_id, "Counting frames…")
+            f_count = 0
+            while f_count < 5000:
+                ret, _ = cap.read()
+                if not ret:
+                    break
+                f_count += 1
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)   # rewind after count
+
+        if f_count <= 0:
+            cap.release()
+            dpg.set_value(self.info_id, "Error: no readable frames")
+            return
+
+        with self._cap_lock:
+            if self.cap is not None:
+                self.cap.release()
+            self.cap = cap
+            self.total_frames = f_count
+        dpg.configure_item(self.scrub_id, max_value=f_count - 1)
+        dpg.set_value(self.scrub_id, 0)
+        dpg.set_value(self.batch_end_id, f_count - 1)
+        name = os.path.basename(path)
+        dpg.set_value(self.info_id, f"{name}  ({f_count} frames)")
+        dpg.set_value(self.video_path_id, path)
+        BaseNode._total_frames = f_count
+        try:
+            import __main__
+            if hasattr(__main__, 'smart_refresh'):
+                __main__.smart_refresh()
+        except Exception:
+            pass
+
+    def _maybe_restore_video(self):
+        """Reload video from saved path if cap is not open (e.g. after session load)."""
+        if self.cap is None or not self.cap.isOpened():
+            saved = dpg.get_value(self.video_path_id)
+            if saved and os.path.exists(saved):
+                self._load_video(saved)
+
+    # ------------------------------------------------------------------
+    # Playback
 
     def advance_frame(self):
-        if self.cap and dpg.get_value(self.play_id):
-            current = dpg.get_value(self.scrub_id)
+        self._maybe_restore_video()
+        with self._cap_lock:
+            if self.cap is None or not self.cap.isOpened():
+                return False
+            if not dpg.get_value(self.play_id):
+                return False
+
+            current    = dpg.get_value(self.scrub_id)
             next_frame = current + 1
+
             if next_frame >= self.total_frames:
-                next_frame = 0 
+                if dpg.get_value(self.loop_id):
+                    next_frame = 0
+                    self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                else:
+                    return False
+
             dpg.set_value(self.scrub_id, next_frame)
             return True
-        return False
 
     def get_frame(self, force_frame=None):
-        if self.cap is None or not self.cap.isOpened(): return None
-        
-        if force_frame is not None:
-            target = int(force_frame)
-            dpg.set_value(self.scrub_id, target)
-        else:
-            target = dpg.get_value(self.scrub_id)
-            
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, target)
-        ret, frame = self.cap.read()
-        if not ret: return None
+        self._maybe_restore_video()
+        with self._cap_lock:
+            if self.cap is None or not self.cap.isOpened():
+                return None
+
+            if force_frame is not None:
+                target = int(force_frame)
+                dpg.set_value(self.scrub_id, target)
+            else:
+                target = dpg.get_value(self.scrub_id)
+
+            target = max(0, min(target, self.total_frames - 1))
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, target)
+            ret, frame = self.cap.read()
+
+            if not ret:
+                if dpg.get_value(self.loop_id):
+                    self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    dpg.set_value(self.scrub_id, 0)
+                    ret, frame = self.cap.read()
+                if not ret:
+                    return None
 
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         return frame_rgb.astype(np.float32) / 255.0
@@ -166,6 +250,8 @@ class ImageSequenceNode(BaseNode):
         self.play_id        = dpg.generate_uuid()
         self.rate_id        = dpg.generate_uuid()
         self.loop_id        = dpg.generate_uuid()
+        self.pingpong_id    = dpg.generate_uuid()
+        self.sync_play_id   = dpg.generate_uuid()
         self.dialog_tag     = dpg.generate_uuid()
         self.folder_path_id = dpg.generate_uuid()
 
@@ -207,12 +293,15 @@ class ImageSequenceNode(BaseNode):
             dpg.add_slider_int(label="Index", default_value=0, max_value=0,
                                width=150, tag=self.scrub_id)
             dpg.add_checkbox(label="PLAY", tag=self.play_id)
+            dpg.add_checkbox(label="Sync Play (wait for pipeline)",
+                             default_value=False, tag=self.sync_play_id)
             dpg.add_combo(
                 list(self._RATE_MAP.keys()),
                 default_value="1 / sec",
                 width=150, tag=self.rate_id
             )
             dpg.add_checkbox(label="Loop", default_value=True, tag=self.loop_id)
+            dpg.add_checkbox(label="Ping-Pong", default_value=False, tag=self.pingpong_id)
             dpg.add_checkbox(label="Reset Accumulators on Loop", default_value=False, tag=self.reset_loop_id)
             dpg.add_slider_int(label="Loop Count (0=∞)", default_value=0,
                                min_value=0, max_value=20, width=120, tag=self.loop_count_id)
@@ -262,8 +351,9 @@ class ImageSequenceNode(BaseNode):
         ):
             pass  # directory_selector needs no file extensions
 
-        self.image_files   = []
-        self._last_advance = 0.0   # timestamp of last auto-advance
+        self.image_files    = []
+        self._last_advance  = 0.0   # timestamp of last auto-advance
+        self._play_direction = 1    # 1 = forward, -1 = backward (ping-pong)
 
     # ------------------------------------------------------------------
     # Folder picker
@@ -278,10 +368,12 @@ class ImageSequenceNode(BaseNode):
             self._load_folder(folder)
 
     def _load_folder(self, folder):
-        types = ('*.jpg', '*.jpeg', '*.png', '*.tif', '*.tiff')
-        self.image_files = []
-        for t in types:
-            self.image_files.extend(glob.glob(os.path.join(folder, t)))
+        exts = {'.jpg', '.jpeg', '.png', '.tif', '.tiff'}
+        self.image_files = [
+            os.path.join(folder, f)
+            for f in os.listdir(folder)
+            if os.path.splitext(f)[1].lower() in exts
+        ]
         self.image_files.sort()
 
         count = len(self.image_files)
@@ -293,8 +385,19 @@ class ImageSequenceNode(BaseNode):
             dpg.set_value(self.info_id, f"{name}  ({count} images)")
             # Persist the path so the session manager can save & restore it
             dpg.set_value(self.folder_path_id, folder)
+            BaseNode._total_frames = count
         else:
             dpg.set_value(self.info_id, "No images found in folder")
+
+        # dpg.set_value() above doesn't fire the scrub slider's own callback,
+        # so without this the viewer keeps showing the previous folder's
+        # last frame until the user manually scrubs or hits play.
+        try:
+            import __main__
+            if hasattr(__main__, 'smart_refresh'):
+                __main__.smart_refresh()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Playback — called every frame by app.py main loop
@@ -308,14 +411,16 @@ class ImageSequenceNode(BaseNode):
 
     def advance_frame(self):
         """Advance one frame if PLAY is on and enough time has passed.
-        Respects Start/End batch range — PLAY stays within those bounds.
+        Respects Start/End batch range.  In Ping-Pong mode the direction
+        flips at each boundary instead of jumping back to the start.
         Returns True if the frame actually changed (triggers a pipeline run)."""
         self._maybe_restore_folder()
         if not self.image_files:
             return False
         if not dpg.get_value(self.play_id):
-            self._loops_done = 0
-            self._param_current = None
+            self._loops_done     = 0
+            self._param_current  = None
+            self._play_direction = 1   # reset to forward when stopped
             dpg.set_value(self.loop_status_id, "")
             return False
 
@@ -324,41 +429,71 @@ class ImageSequenceNode(BaseNode):
 
         now = time.time()
         if now - self._last_advance < interval:
-            return False   # not yet time for the next frame
+            return False
 
-        # Clamp play range to Start/End — same values the batch button uses
-        last_idx  = len(self.image_files) - 1
-        range_end = min(int(dpg.get_value(self.batch_end_id)),   last_idx)
+        last_idx    = len(self.image_files) - 1
+        range_end   = min(int(dpg.get_value(self.batch_end_id)),   last_idx)
         range_start = min(int(dpg.get_value(self.batch_start_id)), range_end)
 
-        current  = dpg.get_value(self.scrub_id)
-        next_idx = current + 1
+        current   = dpg.get_value(self.scrub_id)
+        pingpong  = dpg.get_value(self.pingpong_id)
+        loop_on   = dpg.get_value(self.loop_id)
+        reset_on  = dpg.get_value(self.reset_loop_id)
+        loop_count = dpg.get_value(self.loop_count_id)
 
-        if next_idx > range_end:
-            loop_on    = dpg.get_value(self.loop_id)
-            reset_on   = dpg.get_value(self.reset_loop_id)
-            loop_count = dpg.get_value(self.loop_count_id)
-            if loop_on:
+        next_idx = current + self._play_direction
+
+        at_end   = next_idx > range_end
+        at_start = next_idx < range_start
+
+        if at_end or at_start:
+            if pingpong:
+                # Flip direction and bounce off the boundary
+                self._play_direction = -self._play_direction
+                next_idx = current + self._play_direction
+                # Clamp in case range is only 1 frame wide
+                next_idx = max(range_start, min(range_end, next_idx))
+
+                # Count each wall-hit as a loop event
                 self._loops_done += 1
-                # Step the parameter before checking if we're done
                 if dpg.get_value(self.param_step_toggle_id):
                     self._step_param()
                 if loop_count > 0 and self._loops_done >= loop_count:
-                    # Hit the target number of loops — stop
                     dpg.set_value(self.play_id, False)
-                    dpg.set_value(self.loop_status_id, f"Done — {self._loops_done} loops")
-                    self._loops_done = 0
-                    self._param_current = None
+                    dpg.set_value(self.loop_status_id,
+                                  f"Done — {self._loops_done} bounces")
+                    self._loops_done     = 0
+                    self._param_current  = None
+                    self._play_direction = 1
                     return False
-                next_idx = range_start
                 dpg.set_value(self.loop_status_id,
-                              f"Loop {self._loops_done}" +
+                              f"Bounce {self._loops_done}" +
                               (f" / {loop_count}" if loop_count > 0 else ""))
                 if reset_on:
                     self._reset_all_accumulators()
-            else:
-                dpg.set_value(self.play_id, False)   # stop at End
-                return False
+
+            elif at_end:
+                # Normal forward loop / stop logic
+                if loop_on:
+                    self._loops_done += 1
+                    if dpg.get_value(self.param_step_toggle_id):
+                        self._step_param()
+                    if loop_count > 0 and self._loops_done >= loop_count:
+                        dpg.set_value(self.play_id, False)
+                        dpg.set_value(self.loop_status_id,
+                                      f"Done — {self._loops_done} loops")
+                        self._loops_done    = 0
+                        self._param_current = None
+                        return False
+                    next_idx = range_start
+                    dpg.set_value(self.loop_status_id,
+                                  f"Loop {self._loops_done}" +
+                                  (f" / {loop_count}" if loop_count > 0 else ""))
+                    if reset_on:
+                        self._reset_all_accumulators()
+                else:
+                    dpg.set_value(self.play_id, False)
+                    return False
 
         dpg.set_value(self.scrub_id, next_idx)
         self._last_advance = now

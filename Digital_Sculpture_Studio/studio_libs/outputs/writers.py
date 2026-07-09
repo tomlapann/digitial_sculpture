@@ -3,6 +3,7 @@ import numpy as np
 import cv2
 import os
 import json
+import re
 import time
 from ..base import BaseNode
 
@@ -286,6 +287,7 @@ class ImageExporterNode(BaseNode):
 
         # --- Widget IDs ---
         self.name_id        = dpg.generate_uuid()
+        self.subfolder_id   = dpg.generate_uuid()
         self.format_id      = dpg.generate_uuid()
         self.quality_id     = dpg.generate_uuid()
         self.batch_id       = dpg.generate_uuid()
@@ -302,10 +304,17 @@ class ImageExporterNode(BaseNode):
             dpg.add_separator()
 
             dpg.add_input_text(
+                label="Output Subfolder", default_value="",
+                width=130, tag=self.subfolder_id,
+                hint="e.g. coral_research"
+            )
+            dpg.add_input_text(
                 label="Name", default_value="result_01",
                 width=130, tag=self.name_id
             )
-            dpg.add_button(label="Clear Name", callback=lambda: dpg.set_value(self.name_id, ""))
+            with dpg.group(horizontal=True):
+                dpg.add_button(label="Clear Name", callback=lambda: dpg.set_value(self.name_id, ""))
+                dpg.add_button(label="+1", width=30, callback=self._increment_name)
             dpg.add_combo(
                 ["PNG", "JPG"], default_value="PNG",
                 width=80, tag=self.format_id,
@@ -340,6 +349,27 @@ class ImageExporterNode(BaseNode):
     def _toggle_quality(self, sender, value):
         """Show the quality slider only when JPG is selected."""
         dpg.configure_item(self.quality_id, show=(value == "JPG"))
+
+    def _increment_name(self, sender=None, data=None):
+        """Bump the trailing number in Name so test1 -> test2 -> test3
+        without retyping. Adds "_1" if there's no trailing number yet."""
+        current = dpg.get_value(self.name_id)
+        match = re.search(r'(\d+)$', current)
+        if match:
+            num_str  = match.group(1)
+            new_num  = str(int(num_str) + 1).zfill(len(num_str))
+            new_name = current[:match.start()] + new_num
+        else:
+            new_name = f"{current}_1"
+        dpg.set_value(self.name_id, new_name)
+
+    def _resolve_folder(self, base, category):
+        """Build the output path, inserting the user's subfolder name
+        (if set) so different research runs don't land in the same folder."""
+        subfolder = dpg.get_value(self.subfolder_id).strip()
+        if subfolder:
+            return os.path.join(base, "output_data", category, subfolder)
+        return os.path.join(base, "output_data", category)
 
     # ------------------------------------------------------------------
     # Pipeline interface — called every tick by run_pipeline()
@@ -381,7 +411,8 @@ class ImageExporterNode(BaseNode):
                 name = dpg.get_value(self.name_id)
                 base = os.path.dirname(
                            os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-                folder    = os.path.join(base, "output_data", "images")
+                folder    = self._resolve_folder(base, "images")
+                os.makedirs(folder, exist_ok=True)
                 json_path = os.path.join(folder, f"{name}_single_settings.json")
                 nodes, active_links = self._session_getter()
                 SessionManager().save_session(json_path, nodes, active_links)
@@ -412,7 +443,7 @@ class ImageExporterNode(BaseNode):
             stamp     = int(time.time())
             base      = os.path.dirname(
                             os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            folder    = os.path.join(base, "output_data", "checkpoints",
+            folder    = os.path.join(self._resolve_folder(base, "checkpoints"),
                                      f"{name}_{stamp}")
             os.makedirs(folder, exist_ok=True)
 
@@ -466,14 +497,14 @@ class ImageExporterNode(BaseNode):
                 if self._seq_folder is None:
                     stamp = int(time.time())
                     self._seq_folder = os.path.join(
-                        base, "output_data", "images", f"{name}_{stamp}_seq")
+                        self._resolve_folder(base, "images"), f"{name}_{stamp}_seq")
                     os.makedirs(self._seq_folder, exist_ok=True)
                     print(f"ImageExporter: saving batch to → {self._seq_folder}")
                 filename = f"{name}_{frame_num:04d}{ext}"
                 path = os.path.join(self._seq_folder, filename)
             else:
                 # SINGLE FRAME MODE
-                folder = os.path.join(base, "output_data", "images")
+                folder = self._resolve_folder(base, "images")
                 os.makedirs(folder, exist_ok=True)
                 filename = f"{name}_single{ext}"
                 path = os.path.join(folder, filename)
@@ -1351,3 +1382,232 @@ class ContourMeshExporterNode(BaseNode):
         if pts.ndim == 1:
             pts = pts.reshape(1, 2)
         return ContourMeshExporterNode._resample_pts(pts, n_pts)
+
+
+class RollingWindowExporterNode(BaseNode):
+    """
+    Rolling Window Exporter
+    -----------------------
+    Exports a sequence of images where each output frame is the result of
+    resetting all upstream accumulators, warming them up on the N source
+    frames ending at that position, and saving the final accumulated state.
+
+    Example: Window Size = 10, output frame 20 →
+      Reset accumulators, run source frames 11 → 20 through the pipeline,
+      save the result as frame_0020.png.
+
+    This produces a video where every output frame carries the temporal
+    history of exactly the N source frames before it — the sliding-window
+    composite technique.
+
+    PARAMETERS:
+      Result Name  — base name for the output image sequence.
+      Window Size  — source frames to warm up before saving each output.
+      Start Frame  — first output frame index to generate.
+      End Frame    — last output frame index to generate.
+      Format       — PNG (lossless) or JPG.
+      JPG Quality  — JPEG compression quality (1-100).
+
+    OUTPUT:  output_data/images/<name>_<timestamp>_rolling/
+    """
+
+    def build_ui(self):
+        self.input_id   = dpg.generate_uuid()
+        self.name_id    = dpg.generate_uuid()
+        self.window_id  = dpg.generate_uuid()
+        self.start_id   = dpg.generate_uuid()
+        self.end_id     = dpg.generate_uuid()
+        self.format_id  = dpg.generate_uuid()
+        self.quality_id = dpg.generate_uuid()
+        self.run_id     = dpg.generate_uuid()
+        self.status_id  = dpg.generate_uuid()
+
+        with dpg.node_attribute(tag=self.input_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Image In")
+
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Rolling Window Exporter")
+            dpg.add_separator()
+            dpg.add_input_text(
+                label="Result Name", default_value="rolling_01",
+                width=130, tag=self.name_id
+            )
+            dpg.add_slider_int(
+                label="Window Size", default_value=10,
+                min_value=1, max_value=300,
+                width=130, tag=self.window_id
+            )
+            dpg.add_text("  ^ frames to warm up per output frame",
+                         color=[120, 120, 120, 200])
+            dpg.add_separator()
+            dpg.add_input_int(
+                label="Start Frame", default_value=0, min_value=0,
+                width=100, tag=self.start_id
+            )
+            dpg.add_input_int(
+                label="End Frame", default_value=100, min_value=0,
+                width=100, tag=self.end_id
+            )
+            dpg.add_separator()
+            dpg.add_combo(
+                ["PNG", "JPG"], default_value="PNG",
+                width=80, tag=self.format_id,
+                callback=self._toggle_quality
+            )
+            dpg.add_slider_int(
+                label="JPG Quality", default_value=95,
+                min_value=1, max_value=100,
+                width=130, tag=self.quality_id,
+                show=False
+            )
+            dpg.add_separator()
+            dpg.add_button(
+                label="RUN ROLLING EXPORT >",
+                tag=self.run_id,
+                callback=self._run_export
+            )
+            dpg.add_text("Waiting...", tag=self.status_id)
+
+        self._current_image = None
+        self._out_folder    = None
+
+    # ------------------------------------------------------------------
+    # Pipeline interface — just capture incoming image each tick
+    # ------------------------------------------------------------------
+
+    def process(self, image_data, frame_index=None):
+        self._current_image = image_data
+
+    # ------------------------------------------------------------------
+    # UI callbacks
+    # ------------------------------------------------------------------
+
+    def _toggle_quality(self, sender, value):
+        dpg.configure_item(self.quality_id, show=(value == "JPG"))
+
+    def _run_export(self, sender=None, data=None):
+        try:
+            import __main__
+            run_pipeline = getattr(__main__, 'run_pipeline', None)
+            all_nodes    = getattr(__main__, 'nodes', [])
+            if run_pipeline is None:
+                dpg.set_value(self.status_id, "Error: pipeline not ready")
+                return
+            self._do_rolling_export(run_pipeline, all_nodes)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            dpg.set_value(self.status_id, "Error — see terminal")
+
+    # ------------------------------------------------------------------
+    # Core rolling export loop
+    # ------------------------------------------------------------------
+
+    def _do_rolling_export(self, run_pipeline, all_nodes):
+        import __main__
+        from ..base import BaseNode
+
+        window = dpg.get_value(self.window_id)
+        start  = dpg.get_value(self.start_id)
+        end    = dpg.get_value(self.end_id)
+        name   = dpg.get_value(self.name_id)
+
+        if end < start:
+            dpg.set_value(self.status_id, "End must be >= Start")
+            return
+
+        stamp  = int(time.time())
+        base   = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        folder = os.path.join(base, "output_data", "images", f"{name}_{stamp}_rolling")
+        os.makedirs(folder, exist_ok=True)
+        self._out_folder = folder
+
+        total = end - start + 1
+
+        def _reset_node(n):
+            for method_name in ('reset', '_reset', 'reset_memory'):
+                method = getattr(n, method_name, None)
+                if callable(method):
+                    try:
+                        method()
+                    except Exception:
+                        pass
+                    return
+
+        dpg.set_value(self.status_id, f"Starting {total} frames (window={window})...")
+        print(f"--- ROLLING EXPORT: {start} → {end}, window={window}, "
+              f"output → {folder} ---")
+
+        # Suppress other exporters during warm-up so they don't write their own
+        # sequence alongside ours.  We save (batch_id_tag, old_value) and restore after.
+        _suppressed = []
+        for n in all_nodes:
+            bid = getattr(n, 'batch_id', None)
+            if bid is not None and n is not self:
+                try:
+                    old_val = dpg.get_value(bid)
+                    if old_val:
+                        dpg.set_value(bid, False)
+                        _suppressed.append((bid, old_val))
+                except Exception:
+                    pass
+
+        was_enabled = getattr(__main__, 'global_processing_enabled', True)
+        __main__.global_processing_enabled = True
+        BaseNode._advancing = True
+
+        try:
+            for out_i, out_frame in enumerate(range(start, end + 1)):
+                # Fresh slate for this window — try reset/_reset/reset_memory on all nodes
+                for n in all_nodes:
+                    _reset_node(n)
+                    n._last_output = None
+
+                # Warm up: run the N source frames ending at out_frame
+                warm_start = max(0, out_frame - window + 1)
+                for warm_frame in range(warm_start, out_frame + 1):
+                    run_pipeline(force_frame_index=warm_frame)
+
+                # self._current_image now holds the pipeline output for this window
+                self._save_output_frame(out_frame, folder)
+
+                if (out_i + 1) % 5 == 0 or out_i == total - 1:
+                    dpg.set_value(self.status_id,
+                                  f"{out_i + 1}/{total} saved")
+        finally:
+            BaseNode._advancing = False
+            __main__.global_processing_enabled = was_enabled
+            # Restore other exporters' batch state
+            for bid, old_val in _suppressed:
+                try:
+                    dpg.set_value(bid, old_val)
+                except Exception:
+                    pass
+
+        dpg.set_value(self.status_id, f"Done — {total} frames")
+        print(f"--- ROLLING EXPORT COMPLETE: {folder} ---")
+
+    # ------------------------------------------------------------------
+    # Frame save
+    # ------------------------------------------------------------------
+
+    def _save_output_frame(self, frame_num, folder):
+        if self._current_image is None:
+            print(f"RollingExporter: no image at frame {frame_num} — is node connected?")
+            return
+        try:
+            name = dpg.get_value(self.name_id)
+            fmt  = dpg.get_value(self.format_id)
+            ext  = ".png" if fmt == "PNG" else ".jpg"
+            path = os.path.join(folder, f"{name}_{frame_num:04d}{ext}")
+
+            uint8 = (np.clip(self._current_image, 0.0, 1.0) * 255).astype(np.uint8)
+            bgr   = uint8[:, :, ::-1] if uint8.ndim == 3 else uint8
+
+            if fmt == "JPG":
+                quality = dpg.get_value(self.quality_id)
+                cv2.imwrite(path, bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            else:
+                cv2.imwrite(path, bgr)
+        except Exception as e:
+            print(f"RollingExporter: failed to save frame {frame_num}: {e}")
