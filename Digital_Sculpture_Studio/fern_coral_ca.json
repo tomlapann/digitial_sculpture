@@ -1,0 +1,147 @@
+{
+    "nodes": [
+        {
+            "type": "CellularAutomatonNode",
+            "pos": [289, 387],
+            "label": "Cellular Automaton",
+            "values": {
+                "Preset": "Coral",
+                "Birth counts": "3",
+                "Survive counts": "45678",
+                "Init mode": "From Input",
+                "Seed Density": 0.19099999964237213,
+                "Cell Size (px)": 1,
+                "Image Drive": 0.8379999995231628,
+                "Iterations": 11,
+                "Trail Decay": 0.949999988079071,
+                "Wrap edges": true,
+                "Output": "Binary",
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageSequenceNode",
+            "pos": [-7, 381],
+            "label": "Img Sequence",
+            "values": {
+                "Index": 0,
+                "PLAY": true,
+                "Sync Play (wait for pipeline)": true,
+                "Loop": true,
+                "Ping-Pong": false,
+                "Reset Accumulators on Loop": false,
+                "Loop Count (0=∞)": 0,
+                "Step Param on Loop": false,
+                "Node": "",
+                "Param": "",
+                "Start": 0,
+                "Step": 1,
+                "End": 155,
+                "Folder Path": "/Users/tomlapann/Desktop/2026-04-20_23-07-35_timelapse"
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [1038, 461],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 1.1380000114440918,
+                "Picker (click image)": false
+            }
+        },
+        {
+            "type": "AutoThresholdNode",
+            "pos": [63, -94],
+            "label": "Threshold Cut",
+            "values": {
+                "Bias Offset": 0.0,
+                "Cutoff": 0.5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "TimeFeedbackNode",
+            "pos": [795, 498],
+            "label": "Time Ghost",
+            "values": {
+                "Ghost Frames": 8,
+                "Freeze Trail": false,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [381, 219],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Blur",
+                "Strength": 30,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [574, 214],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Dilate (Expand)",
+                "Strength": 1,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [529, 1097],
+            "label": "Image Exporter",
+            "values": {
+                "Name": "fern_coral_ca",
+                "JPG Quality": 95,
+                "Batch Enabled": true,
+                "Save From Frame": 0
+            }
+        },
+        {
+            "type": "RotateFlipNode",
+            "pos": [310, 752],
+            "label": "Rotate / Flip",
+            "values": {
+                "Angle": 0.0,
+                "Expand Canvas": true,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MaskStackNode",
+            "pos": [564, 377],
+            "label": "Mask Stack",
+            "values": {
+                "Threshold": 0.6830000281333923,
+                "Add (Darken)": 0.07999999821186066,
+                "Sub (Return)": 0.019999999552965164,
+                "Gradient Radius": 12.0,
+                "Bypass": false,
+                "Reset on Batch": false
+            }
+        },
+        {
+            "type": "InvertNode",
+            "pos": [284, -58],
+            "label": "Invert",
+            "values": {
+                "Bypass": true
+            }
+        }
+    ],
+    "links": [
+        {"source_node": 1, "source_pin": 0, "target_node": 3, "target_pin": 0},
+        {"source_node": 0, "source_pin": 3, "target_node": 5, "target_pin": 0},
+        {"source_node": 0, "source_pin": 3, "target_node": 8, "target_pin": 0},
+        {"source_node": 5, "source_pin": 3, "target_node": 6, "target_pin": 0},
+        {"source_node": 6, "source_pin": 3, "target_node": 9, "target_pin": 0},
+        {"source_node": 3, "source_pin": 3, "target_node": 10, "target_pin": 0},
+        {"source_node": 10, "source_pin": 3, "target_node": 0, "target_pin": 0},
+        {"source_node": 9, "source_pin": 4, "target_node": 4, "target_pin": 0},
+        {"source_node": 4, "source_pin": 3, "target_node": 2, "target_pin": 0},
+        {"source_node": 9, "source_pin": 4, "target_node": 7, "target_pin": 0}
+    ]
+}

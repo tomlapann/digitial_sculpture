@@ -382,7 +382,12 @@ class ImageSequenceNode(BaseNode):
             dpg.set_value(self.scrub_id, 0)
             dpg.set_value(self.batch_end_id, count - 1)
             name = os.path.basename(folder.rstrip("/\\")) or folder
-            dpg.set_value(self.info_id, f"{name}  ({count} images)")
+            first = cv2.imread(self.image_files[0])
+            if first is not None:
+                h, w = first.shape[:2]
+                dpg.set_value(self.info_id, f"{name}\n{w} x {h}  ({count} images)")
+            else:
+                dpg.set_value(self.info_id, f"{name}  ({count} images)")
             # Persist the path so the session manager can save & restore it
             dpg.set_value(self.folder_path_id, folder)
             BaseNode._total_frames = count

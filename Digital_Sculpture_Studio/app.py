@@ -1,6 +1,8 @@
 import dearpygui.dearpygui as dpg
 import time
 import os
+import sys
+import subprocess
 import threading
 
 # Absolute path to workspace.json, always next to app.py regardless of
@@ -17,9 +19,11 @@ from studio_libs.processors.geometry import ImageToPointCloudNode
 # RESTORED MATH IMPORT
 from studio_libs.processors.math import ImageMathNode
 # COMPOSITING TOOLS
-from studio_libs.processors.compositing import EdgeMagAccumulatorNode, SnapshotContactSheetNode, DecayAccumulatorNode, ColorMaskNode, MaxAccumulatorNode, FrameFilterNode, BrightnessAccumulatorNode, SequentialStitchNode, GroupedBlendNode, EdgeScrollNode, MaskStackNode, RandomTileBlendNode, OpticalFlowNode, TemporalVarianceNode, TemporalColorMapNode, ColorApplyNode, TintNode, ColorMaxAccumulatorNode, ColorDecayNode, MaskRemapNode, GuidedFilterNode, SelectiveFocusNode, ParamAnimNode, SlitScanNode, FrameDiffNode, PixelSortNode, GlowNode, ColorBandingNode, HueBandNode, CLAHENode, WatershedNode, KMeansQuantizeNode, FFTSpectrumNode, ToneBandNode, CellularAutomatonNode, ReactionDiffusionNode, ABCompareNode, RegionApplyNode, ColorReplaceNode, ColorAnalysisNode, ColorBleedNode
+from studio_libs.processors.compositing import EdgeMagAccumulatorNode, SnapshotContactSheetNode, DecayAccumulatorNode, ColorMaskNode, MaxAccumulatorNode, FrameFilterNode, BrightnessAccumulatorNode, SequentialStitchNode, GroupedBlendNode, EdgeScrollNode, MaskStackNode, RandomTileBlendNode, OpticalFlowNode, TemporalVarianceNode, TemporalColorMapNode, ColorApplyNode, TintNode, ColorMaxAccumulatorNode, ColorDecayNode, MaskRemapNode, GuidedFilterNode, SelectiveFocusNode, ParamAnimNode, SlitScanNode, FrameDiffNode, PixelSortNode, GlowNode, ColorBandingNode, HueBandNode, CLAHENode, WatershedNode, KMeansQuantizeNode, FFTSpectrumNode, ToneBandNode, CellularAutomatonNode, ReactionDiffusionNode, ABCompareNode, RegionApplyNode, ColorReplaceNode, ColorAnalysisNode, ColorBleedNode, MaskLogicNode
 from studio_libs.outputs.viewers import ImageViewerNode, StudioHubNode
 from studio_libs.outputs.writers import PlyWriterNode, ImageExporterNode, CSVExporterNode, NormalPlyExporterNode, ContourMeshExporterNode, RollingWindowExporterNode
+from studio_libs.outputs.pen_path import PenPathNode
+from studio_libs.processors.classic import EdgeFinderClassicNode
 from studio_libs.session import SessionManager
 
 dpg.create_context()
@@ -206,6 +210,8 @@ def _do_load_session(path):
         "NormalPlyExporterNode": NormalPlyExporterNode,
         "ContourMeshExporterNode": ContourMeshExporterNode,
         "RollingWindowExporterNode": RollingWindowExporterNode,
+        "PenPathNode": PenPathNode,
+        "EdgeFinderClassicNode": EdgeFinderClassicNode,
         "ColorReplaceNode": ColorReplaceNode,
         "ColorAnalysisNode": ColorAnalysisNode,
         "ColorBleedNode":    ColorBleedNode,
@@ -216,6 +222,7 @@ def _do_load_session(path):
         "AnisotropicDiffusionNode": AnisotropicDiffusionNode,
         "SoftenArtifactsNode": SoftenArtifactsNode,
         "EdgeGravityNode": EdgeGravityNode,
+        "MaskLogicNode": MaskLogicNode,
     }
     manager = SessionManager()
     global nodes, active_links
@@ -272,7 +279,11 @@ def _do_load_session(path):
             dpg.set_item_callback(n.radius_id,    lambda: smart_refresh())
             dpg.set_item_callback(n.outer_rad_id, lambda: smart_refresh())
             dpg.set_item_callback(n.log_id,       lambda: smart_refresh())
-        if isinstance(n, EdgeFinderNode):
+        if isinstance(n, EdgeFinderClassicNode):
+            # April-2026 Edge Engine: four controls, each just re-runs the pipeline
+            for _id in (n.mode_id, n.param1_id, n.param2_id, n.blur_passes_id):
+                dpg.set_item_callback(_id, lambda: smart_refresh())
+        elif isinstance(n, EdgeFinderNode):
             n._on_mode_change()
             def _make_edge_mode_cb(node):
                 def _cb():
@@ -754,6 +765,11 @@ def execute_batch(batch_node):
         if isinstance(n, ContourMeshExporterNode) and dpg.get_value(n.batch_id):
             n._flush_mesh()
 
+    # Pen Path nodes: plan the plot from the frames they collected
+    for n in nodes:
+        if isinstance(n, PenPathNode) and dpg.get_value(n.ui['autosave']):
+            n.plan_and_save()
+
     if has_status:
         dpg.set_value(batch_node.batch_status_id, f"Done — {total} frames saved")
     print("--- DONE ---")
@@ -802,7 +818,7 @@ def trigger_pipeline(advancing=False, force_frame_index=None):
 def _run_pipeline_inner(force_frame_index=None):
     # Defensive: wire session getter for any hub/exporter that lost it (e.g. after load)
     for n in nodes:
-        if isinstance(n, (StudioHubNode, ImageExporterNode)) and n._session_getter is None:
+        if isinstance(n, (StudioHubNode, ImageExporterNode, PenPathNode)) and n._session_getter is None:
             n._session_getter = lambda: (nodes, active_links)
 
     # Track current frame so ramp/adjustment nodes can interpolate over time
@@ -835,12 +851,12 @@ def _run_pipeline_inner(force_frame_index=None):
     for i in range(15):
         nodes_processed = 0
         for n in nodes:
-            if isinstance(n, MorphNode) or isinstance(n, AutoThresholdNode) or isinstance(n, TimeFeedbackNode) or isinstance(n, EdgeFinderNode) or isinstance(n, CropNode) or isinstance(n, ImageMathNode) or isinstance(n, EdgeMagAccumulatorNode) or isinstance(n, DecayAccumulatorNode) or isinstance(n, SnapshotContactSheetNode) or isinstance(n, ColorMaskNode) or isinstance(n, MaxAccumulatorNode) or isinstance(n, FrameFilterNode) or isinstance(n, BrightnessAccumulatorNode) or isinstance(n, SequentialStitchNode) or isinstance(n, GroupedBlendNode) or isinstance(n, EdgeScrollNode) or isinstance(n, MaskStackNode) or isinstance(n, RandomTileBlendNode) or isinstance(n, BlobDetectorNode) or isinstance(n, ContourBlobNode) or isinstance(n, DistanceFieldNode) or isinstance(n, OpticalFlowNode) or isinstance(n, TemporalVarianceNode) or isinstance(n, TemporalColorMapNode) or isinstance(n, InvertNode) or isinstance(n, LevelsNode) or isinstance(n, BilateralFilterNode) or isinstance(n, ColorApplyNode) or isinstance(n, TintNode) or isinstance(n, ColorMaxAccumulatorNode) or isinstance(n, ColorDecayNode) or isinstance(n, MaskRemapNode) or isinstance(n, GuidedFilterNode) or isinstance(n, SelectiveFocusNode) or isinstance(n, DownsampleNode) or isinstance(n, UpscaleNode) or isinstance(n, OuterShellNode) or isinstance(n, ContourSampleNode) or isinstance(n, FrameCapNode) or isinstance(n, ShapeFillNode) or isinstance(n, PingPongNode) or isinstance(n, ParamAnimNode) or isinstance(n, FrameRampNode) or isinstance(n, PhotoAdjustNode) or isinstance(n, RotateFlipNode) or isinstance(n, SlitScanNode) or isinstance(n, FrameDiffNode) or isinstance(n, PixelSortNode) or isinstance(n, GlowNode) or isinstance(n, ColorBandingNode) or isinstance(n, HueBandNode) or isinstance(n, CLAHENode) or isinstance(n, WatershedNode) or isinstance(n, KMeansQuantizeNode) or isinstance(n, FFTSpectrumNode) or isinstance(n, ToneBandNode) or isinstance(n, CellularAutomatonNode) or isinstance(n, ReactionDiffusionNode) or isinstance(n, ABCompareNode) or isinstance(n, MaskBorderNode) or isinstance(n, RegionApplyNode) or isinstance(n, ColorReplaceNode) or isinstance(n, FogRevealNode) or isinstance(n, MultiScaleRetinexNode) or isinstance(n, DetailSeparationNode) or isinstance(n, DifferenceOfGaussiansNode) or isinstance(n, AnisotropicDiffusionNode) or isinstance(n, SoftenArtifactsNode) or isinstance(n, ColorAnalysisNode) or isinstance(n, ColorBleedNode) or isinstance(n, EdgeGravityNode):
+            if isinstance(n, MorphNode) or isinstance(n, AutoThresholdNode) or isinstance(n, TimeFeedbackNode) or isinstance(n, EdgeFinderNode) or isinstance(n, CropNode) or isinstance(n, ImageMathNode) or isinstance(n, EdgeMagAccumulatorNode) or isinstance(n, DecayAccumulatorNode) or isinstance(n, SnapshotContactSheetNode) or isinstance(n, ColorMaskNode) or isinstance(n, MaxAccumulatorNode) or isinstance(n, FrameFilterNode) or isinstance(n, BrightnessAccumulatorNode) or isinstance(n, SequentialStitchNode) or isinstance(n, GroupedBlendNode) or isinstance(n, EdgeScrollNode) or isinstance(n, MaskStackNode) or isinstance(n, RandomTileBlendNode) or isinstance(n, BlobDetectorNode) or isinstance(n, ContourBlobNode) or isinstance(n, DistanceFieldNode) or isinstance(n, OpticalFlowNode) or isinstance(n, TemporalVarianceNode) or isinstance(n, TemporalColorMapNode) or isinstance(n, InvertNode) or isinstance(n, LevelsNode) or isinstance(n, BilateralFilterNode) or isinstance(n, ColorApplyNode) or isinstance(n, TintNode) or isinstance(n, ColorMaxAccumulatorNode) or isinstance(n, ColorDecayNode) or isinstance(n, MaskRemapNode) or isinstance(n, GuidedFilterNode) or isinstance(n, SelectiveFocusNode) or isinstance(n, DownsampleNode) or isinstance(n, UpscaleNode) or isinstance(n, OuterShellNode) or isinstance(n, ContourSampleNode) or isinstance(n, FrameCapNode) or isinstance(n, ShapeFillNode) or isinstance(n, PingPongNode) or isinstance(n, ParamAnimNode) or isinstance(n, FrameRampNode) or isinstance(n, PhotoAdjustNode) or isinstance(n, RotateFlipNode) or isinstance(n, SlitScanNode) or isinstance(n, FrameDiffNode) or isinstance(n, PixelSortNode) or isinstance(n, GlowNode) or isinstance(n, ColorBandingNode) or isinstance(n, HueBandNode) or isinstance(n, CLAHENode) or isinstance(n, WatershedNode) or isinstance(n, KMeansQuantizeNode) or isinstance(n, FFTSpectrumNode) or isinstance(n, ToneBandNode) or isinstance(n, CellularAutomatonNode) or isinstance(n, ReactionDiffusionNode) or isinstance(n, ABCompareNode) or isinstance(n, MaskBorderNode) or isinstance(n, RegionApplyNode) or isinstance(n, ColorReplaceNode) or isinstance(n, FogRevealNode) or isinstance(n, MultiScaleRetinexNode) or isinstance(n, DetailSeparationNode) or isinstance(n, DifferenceOfGaussiansNode) or isinstance(n, AnisotropicDiffusionNode) or isinstance(n, SoftenArtifactsNode) or isinstance(n, ColorAnalysisNode) or isinstance(n, ColorBleedNode) or isinstance(n, EdgeGravityNode) or isinstance(n, MaskLogicNode) or isinstance(n, PenPathNode):
                 
                 if n.output_id in stream: continue
                 
                 if not global_processing_enabled:
-                    if isinstance(n, (ImageMathNode, MaskRemapNode)):
+                    if isinstance(n, (ImageMathNode, MaskRemapNode, MaskLogicNode)):
                         src = logic_map.get(n.input_a_id)
                         val = stream.get(src)
                         if val is not None: stream[n.output_id] = val
@@ -1019,6 +1035,18 @@ def _run_pipeline_inner(force_frame_index=None):
                         a_ready = (src_a is None) or (val_a is not None)
                         b_ready = (src_b is None) or (val_b is not None)
                         if a_ready and b_ready and (val_a is not None or val_b is not None):
+                            stream[n.output_id] = n.process(val_a, val_b)
+                            nodes_processed += 1
+
+                    # MASK LOGIC (two inputs: A + optional B, boolean operations)
+                    elif isinstance(n, MaskLogicNode):
+                        src_a = logic_map.get(n.input_a_id)
+                        src_b = logic_map.get(n.input_b_id)
+                        val_a = stream.get(src_a)
+                        val_b = stream.get(src_b)
+                        a_ready = (src_a is None) or (val_a is not None)
+                        b_ready = (src_b is None) or (val_b is not None)
+                        if a_ready and b_ready and val_a is not None:
                             stream[n.output_id] = n.process(val_a, val_b)
                             nodes_processed += 1
 
@@ -1240,7 +1268,7 @@ def add_color_max_accum(s,d):
     dpg.set_item_callback(n.add_id,      lambda: smart_refresh())
     dpg.set_item_callback(n.sub_id,      lambda: smart_refresh())
     dpg.set_item_callback(n.gamma_id,    lambda: smart_refresh())
-    dpg.set_item_callback(n.reset_id,    lambda: smart_refresh())
+    dpg.set_item_callback(n.reset_id,    lambda s=n: (s._reset(), smart_refresh()))
     dpg.set_item_callback(n.bg_color_id, lambda: smart_refresh())
 def add_color_decay(s,d):
     n = spawn_node(ColorDecayNode, "Color Decay", [250, 150])
@@ -1541,6 +1569,11 @@ def add_edge_scroll(s,d):
     dpg.set_item_callback(n.sample_x_id,    lambda: smart_refresh())
     dpg.set_item_callback(n.section_w_id,   lambda: smart_refresh())
 
+def add_mask_logic(s,d):
+    n = spawn_node(MaskLogicNode, "Mask Logic", [450, 350])
+    dpg.set_item_callback(n.mode_id,      lambda: smart_refresh())
+    dpg.set_item_callback(n.threshold_id, lambda: smart_refresh())
+
 def add_mask_stack(s,d):
     n = spawn_node(MaskStackNode, "Mask Stack", [450, 650])
     dpg.set_item_callback(n.thresh_id, lambda: smart_refresh())
@@ -1722,7 +1755,17 @@ def add_geo(s,d):
 def add_writer(s,d): spawn_node(PlyWriterNode, "PLY Exporter", [850, 200])
 def add_normal_ply(s,d): spawn_node(NormalPlyExporterNode, "Normal PLY Exporter", [850, 250])
 def add_contour_mesh(s,d): spawn_node(ContourMeshExporterNode, "Contour Mesh Exporter", [850, 300])
+def add_pen_path(s,d): spawn_node(PenPathNode, "Pen Path (Plotter)", [850, 400])
+def add_edge_classic(s,d):
+    n = spawn_node(EdgeFinderClassicNode, "Edge Engine (Classic)", [250, 400])
+    for _id in (n.mode_id, n.param1_id, n.param2_id, n.blur_passes_id):
+        dpg.set_item_callback(_id, lambda: smart_refresh())
 def add_rolling_export(s,d): spawn_node(RollingWindowExporterNode, "Rolling Window Exporter", [850, 350])
+
+def launch_photo_ranker(sender=None, app_data=None):
+    """Open Photo Ranker as a separate window — runs alongside the studio."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_ranker.py")
+    subprocess.Popen([sys.executable, script])
 
 def toggle_fullscreen(sender=None, app_data=None):
     dpg.toggle_viewport_fullscreen()
@@ -1753,6 +1796,8 @@ with dpg.window(label="Digital Workbench", tag=_main_win_tag):
             dpg.add_separator()
             dpg.add_menu_item(label="Help / Keyboard Controls", callback=show_controls)
             
+        with dpg.menu(label="Tools"):
+            dpg.add_menu_item(label="Photo Ranker", callback=launch_photo_ranker)
         with dpg.menu(label="Inputs"):
             dpg.add_menu_item(label="Pattern Gen", callback=add_gen)
             dpg.add_menu_item(label="Video File", callback=add_video)
@@ -1775,6 +1820,7 @@ with dpg.window(label="Digital Workbench", tag=_main_win_tag):
                 dpg.add_menu_item(label="Edge Gravity (Wash)",    callback=add_edge_gravity)
             with dpg.menu(label="Detection & Edges"):
                 dpg.add_menu_item(label="Edge Engine",            callback=add_edge)
+                dpg.add_menu_item(label="Edge Engine (Classic)",  callback=add_edge_classic)
                 dpg.add_menu_item(label="Morphology",             callback=add_morph)
                 dpg.add_menu_item(label="Threshold Cut",          callback=add_auto)
                 dpg.add_menu_item(label="Blob Detector",          callback=add_blob_detector)
@@ -1819,6 +1865,7 @@ with dpg.window(label="Digital Workbench", tag=_main_win_tag):
                 dpg.add_menu_item(label="Tone Band (Bracket)",     callback=add_tone_band)
                 dpg.add_menu_item(label="Edge Scroll Composite",   callback=add_edge_scroll)
                 dpg.add_menu_item(label="Mask Stack",              callback=add_mask_stack)
+                dpg.add_menu_item(label="Mask Logic (AND/OR/NOT)", callback=add_mask_logic)
                 dpg.add_menu_item(label="Random Tile Blend",       callback=add_random_tile)
                 dpg.add_menu_item(label="Guided Filter (Mask Refine)", callback=add_guided_filter)
                 dpg.add_menu_item(label="Selective Sharpen / Blur",    callback=add_selective_focus)
@@ -1848,6 +1895,7 @@ with dpg.window(label="Digital Workbench", tag=_main_win_tag):
             dpg.add_menu_item(label="Normal PLY Exporter", callback=add_normal_ply)
             dpg.add_menu_item(label="Rolling Window Exporter", callback=add_rolling_export)
             dpg.add_menu_item(label="Contour Mesh Exporter", callback=add_contour_mesh)
+            dpg.add_menu_item(label="Pen Path (Plotter)", callback=add_pen_path)
 
     with dpg.node_editor(callback=link_cb, delink_callback=delink_cb, tag="main_editor", minimap=True):
         pass

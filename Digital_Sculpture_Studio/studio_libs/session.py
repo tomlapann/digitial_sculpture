@@ -37,7 +37,11 @@ class SessionManager:
                     "source_node": out_node_idx,
                     "source_pin": out_pin_idx,
                     "target_node": in_node_idx,
-                    "target_pin": in_pin_idx
+                    "target_pin": in_pin_idx,
+                    # Which output / input this is, counting only pins of that kind. Unlike the raw pin index,
+                    # this survives nodes gaining new controls, so files keep loading after node updates.
+                    "source_out": self._typed_ordinal(output_id, node_id_map[out_node_idx], dpg.mvNode_Attr_Output),
+                    "target_in": self._typed_ordinal(input_id, node_id_map[in_node_idx], dpg.mvNode_Attr_Input),
                 })
 
         with open(filename, 'w') as f:
@@ -57,30 +61,41 @@ class SessionManager:
         
         new_nodes = []
         new_links = {}
+        by_index = []   # file node index -> created node (None if the type is unknown), so links still line up
 
         # 1. RESTORE NODES & VALUES
         for n_data in data["nodes"]:
             class_name = n_data["type"]
+            # Workspaces saved before the July 2026 Edge Engine rewrite carry its old sliders; load those into the
+            # April copy of the node so they come out the way they did.
+            if (class_name == "EdgeFinderNode" and "EdgeFinderClassicNode" in node_classes
+                    and any(k in n_data.get("values", {}) for k in ("Val 1  / Threshold", "Val 2  / Min Votes"))):
+                class_name = "EdgeFinderClassicNode"
+                print(f"  '{n_data.get('label')}' has the old Edge Engine settings: loading it as Edge Engine (Classic)")
             if class_name in node_classes:
                 # Create Node
                 node_class = node_classes[class_name]
                 new_node = node_class(n_data["label"], n_data["pos"])
                 new_nodes.append(new_node)
-                
+                by_index.append(new_node)
+
                 # Restore Settings
                 # We walk through the new node's UI items and match them by Label
                 self._restore_node_values(new_node.node_id, n_data["values"])
             else:
+                by_index.append(None)
                 print(f"Unknown class: {class_name}")
 
         # 2. RESTORE LINKS
         for l_data in data["links"]:
             try:
-                src_node = new_nodes[l_data["source_node"]]
-                dst_node = new_nodes[l_data["target_node"]]
-                src_pin = self._get_pin_by_index(src_node.node_id, l_data["source_pin"])
-                dst_pin = self._get_pin_by_index(dst_node.node_id, l_data["target_pin"])
-                
+                src_node = by_index[l_data["source_node"]]
+                dst_node = by_index[l_data["target_node"]]
+                if src_node is None or dst_node is None:
+                    continue
+                src_pin = self._resolve_pin(src_node, l_data, "out")
+                dst_pin = self._resolve_pin(dst_node, l_data, "in")
+
                 if src_pin and dst_pin:
                     link_id = dpg.generate_uuid()
                     dpg.add_node_link(src_pin, dst_pin, parent="main_editor", tag=link_id)
@@ -141,6 +156,41 @@ class SessionManager:
         pins = [x for x in all_items if dpg.get_item_type(x) == "mvAppItemType::mvNodeAttribute"]
         if pin_id in pins: return pins.index(pin_id)
         return 0
+
+    def _pins(self, node_id):
+        all_items = []
+        self._flatten_children(node_id, all_items)
+        return [x for x in all_items if dpg.get_item_type(x) == "mvAppItemType::mvNodeAttribute"]
+
+    def _pin_kind(self, pin):
+        try:
+            return dpg.get_item_configuration(pin).get("attribute_type")
+        except Exception:
+            return None
+
+    def _typed_ordinal(self, pin_id, node_id, kind):
+        typed = [p for p in self._pins(node_id) if self._pin_kind(p) == kind]
+        return typed.index(pin_id) if pin_id in typed else 0
+
+    def _resolve_pin(self, node, l_data, role):
+        """Find the pin a saved link refers to. Prefers the role-based ordinal (new files); otherwise uses the
+        saved raw index, and if that now lands on a control (the node gained Bypass / Reset on Batch since the
+        file was saved) moves to the next pin of the right kind."""
+        kind = dpg.mvNode_Attr_Output if role == "out" else dpg.mvNode_Attr_Input
+        pins = self._pins(node.node_id)
+        typed = [p for p in pins if self._pin_kind(p) == kind]
+        if not typed:
+            return None
+        key_ord, key_idx = ("source_out", "source_pin") if role == "out" else ("target_in", "target_pin")
+        if key_ord in l_data and 0 <= l_data[key_ord] < len(typed):
+            return typed[l_data[key_ord]]
+        idx = l_data.get(key_idx, 0)
+        if 0 <= idx < len(pins) and self._pin_kind(pins[idx]) == kind:
+            return pins[idx]
+        after = [p for p in typed if pins.index(p) >= idx]
+        pin = after[0] if after else typed[-1]
+        print(f"  Link fixed: {dpg.get_item_label(node.node_id)} {'output' if role == 'out' else 'input'} pin {idx} -> {pins.index(pin)}")
+        return pin
 
     def _get_pin_by_index(self, node_id, pin_index):
         all_items = []

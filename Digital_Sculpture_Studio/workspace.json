@@ -3,106 +3,293 @@
         {
             "type": "ImageSequenceNode",
             "pos": [
-                -113,
-                -21
+                28,
+                145
             ],
             "label": "Img Sequence",
             "values": {
-                "Index": 857,
+                "Index": 340,
                 "PLAY": true,
+                "Sync Play (wait for pipeline)": false,
                 "Loop": true,
-                "Reset Accumulators on Loop": false,
+                "Ping-Pong": false,
+                "Reset Accumulators on Loop": true,
                 "Loop Count (0=\u221e)": 0,
                 "Step Param on Loop": false,
                 "Node": "",
                 "Param": "",
                 "Start": 0,
                 "Step": 1,
-                "End": 1617,
-                "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/bedroom shadow/data shadow averaged"
+                "End": 449,
+                "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/shadow on back of camper"
             }
         },
         {
             "type": "ImageViewerNode",
             "pos": [
-                751,
-                -78
+                779,
+                -480
             ],
             "label": "Viewer",
             "values": {
-                "Zoom": 1.3370000123977661
+                "Zoom": 1.0499999523162842,
+                "Picker (click image)": false
             }
         },
         {
-            "type": "PingPongNode",
+            "type": "ColorMaskNode",
             "pos": [
-                252,
-                11
+                302,
+                145
             ],
-            "label": "Ping-Pong Fill",
+            "label": "Color Mask",
             "values": {
-                "Threshold": 0.23000000417232513,
-                "Close Radius": 1,
-                "Open Radius": 0,
-                "Invert (flip parity)": true,
-                "Bypass": false
-            }
-        },
-        {
-            "type": "ShapeFillNode",
-            "pos": [
-                251,
-                319
-            ],
-            "label": "Shape Fill",
-            "values": {
-                "Threshold": 0.20600000023841858,
-                "Gap Close": 1,
-                "Debug: show exterior fill": false,
-                "Bypass": false
-            }
-        },
-        {
-            "type": "OuterShellNode",
-            "pos": [
-                425,
-                -93
-            ],
-            "label": "Outer Shell",
-            "values": {
-                "Auto Threshold (Otsu)": true,
-                "Auto Bias": 0.0,
-                "Manual Threshold": 0.3490000069141388,
-                "Gap Close": 0,
-                "Shell Offset": 4,
-                "Show Binary (debug)": false,
+                "Target Color": [
+                    204.0,
+                    162.0,
+                    176.0,
+                    255.0
+                ],
+                "Color Space": "HSV",
+                "Hue / Colour Range": 32.540000915527344,
+                "Brightness Range": 60.0,
+                "RGB Threshold": 90.0,
+                "Falloff": "Bell",
+                "Bell Width": 1.5,
+                "Invert (match=black)": false,
+                "X": 507,
+                "Y": 537,
+                "Patch Radius": 20,
                 "Bypass": false
             }
         },
         {
             "type": "LevelsNode",
             "pos": [
-                480,
-                320
+                607,
+                649
             ],
             "label": "Levels",
             "values": {
-                "Black Point": 0.3970000147819519,
-                "White Point": 0.4659999907016754,
-                "Gamma": 4.0,
+                "Black Point": 0.0,
+                "White Point": 0.7160000205039978,
+                "Gamma": 0.10000000149011612,
                 "Bypass": false
             }
         },
         {
-            "type": "GroupedBlendNode",
+            "type": "EdgeFinderClassicNode",
             "pos": [
-                634,
-                530
+                862,
+                865
             ],
-            "label": "Rolling Average",
+            "label": "Edge Engine (Classic)",
             "values": {
-                "Window Size": 2,
+                "Mode": "Canny (Clean Lines)",
+                "Val 1  / Threshold": 36,
+                "Val 2  / Min Votes": 255,
+                "Pre-Blur Passes": 0,
                 "Bypass": false
+            }
+        },
+        {
+            "type": "CropNode",
+            "pos": [
+                1366,
+                127
+            ],
+            "label": "Crop Tool",
+            "values": {
+                "Left (X)": 0.7670000195503235,
+                "Top (Y)": 0.3490000069141388,
+                "Width": 0.8489999771118164,
+                "Height": 0.8370000123977661,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "InvertNode",
+            "pos": [
+                1735,
+                574
+            ],
+            "label": "Invert",
+            "values": {
+                "Bypass": false
+            }
+        },
+        {
+            "type": "RotateFlipNode",
+            "pos": [
+                1899,
+                550
+            ],
+            "label": "Rotate / Flip",
+            "values": {
+                "Angle": 0.0,
+                "Expand Canvas": true,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [
+                1559,
+                -350
+            ],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Blur",
+                "Strength": 1,
+                "Bypass": true
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [
+                1756,
+                -221
+            ],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Erode (Shrink)",
+                "Strength": 1,
+                "Bypass": true
+            }
+        },
+        {
+            "type": "MaskStackNode",
+            "pos": [
+                2372,
+                -481
+            ],
+            "label": "Mask Stack",
+            "values": {
+                "Threshold": 0.777999997138977,
+                "Add (Darken)": 0.5,
+                "Sub (Return)": 0.0,
+                "Gradient Radius": 1.0,
+                "Bypass": false,
+                "Reset on Batch": false
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [
+                3045,
+                -360
+            ],
+            "label": "Image Exporter",
+            "values": {
+                "Output Subfolder": "penPlan",
+                "Name": "newPlan_2",
+                "JPG Quality": 95,
+                "Batch Enabled": true,
+                "Save From Frame": 0
+            }
+        },
+        {
+            "type": "EdgeFinderNode",
+            "pos": [
+                2105,
+                -741
+            ],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Morph Gradient (Outline)",
+                "Auto Threshold (median-based)": true,
+                "Sensitivity": 0.15000000596046448,
+                "Percentile Mode": false,
+                "Low Threshold": 100,
+                "High Threshold": 400,
+                "High Percentile": 80,
+                "Low Percentile": 40,
+                "Aperture": "3\u00d73",
+                "Gap Close (px)": 0,
+                "Kernel": "3\u00d73",
+                "Radius (px)": 1,
+                "Iterations": 2,
+                "Noise Floor": 15,
+                "Center Weight": 8,
+                "Kernel Size": 5,
+                "Pre-Blur Passes": 0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeMagAccumulatorNode",
+            "pos": [
+                473,
+                -296
+            ],
+            "label": "Edge Accumulator",
+            "values": {
+                "Threshold": 0.6190000176429749,
+                "Edge Boost": 20.0,
+                "Add Factor": 1.0,
+                "Sub Factor": 1.0,
+                "Normalize (to max)": true,
+                "Min Signal Floor": true,
+                "Min Signal": 1.0,
+                "Bypass": false,
+                "Reset on Batch": false
+            }
+        },
+        {
+            "type": "InvertNode",
+            "pos": [
+                504,
+                -733
+            ],
+            "label": "Invert",
+            "values": {
+                "Bypass": true
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [
+                1286,
+                441
+            ],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 2.0,
+                "Picker (click image)": false
+            }
+        },
+        {
+            "type": "EdgeFinderClassicNode",
+            "pos": [
+                887,
+                167
+            ],
+            "label": "Edge Engine (Classic)",
+            "values": {
+                "Mode": "Sobel (Gradients)",
+                "Val 1  / Threshold": 36,
+                "Val 2  / Min Votes": 255,
+                "Pre-Blur Passes": 0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeMagAccumulatorNode",
+            "pos": [
+                936,
+                433
+            ],
+            "label": "Edge Accumulator",
+            "values": {
+                "Threshold": 0.11100000143051147,
+                "Edge Boost": 3.1110000610351562,
+                "Add Factor": 0.04800000041723251,
+                "Sub Factor": 1.0,
+                "Normalize (to max)": false,
+                "Min Signal Floor": false,
+                "Min Signal": 0.05000000074505806,
+                "Bypass": false,
+                "Reset on Batch": false
             }
         }
     ],
@@ -111,31 +298,137 @@
             "source_node": 0,
             "source_pin": 0,
             "target_node": 2,
-            "target_pin": 0
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
         },
         {
-            "source_node": 0,
-            "source_pin": 0,
+            "source_node": 2,
+            "source_pin": 3,
             "target_node": 3,
-            "target_pin": 0
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
         },
         {
-            "source_node": 0,
-            "source_pin": 0,
+            "source_node": 3,
+            "source_pin": 3,
+            "target_node": 4,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 4,
+            "source_pin": 3,
             "target_node": 5,
-            "target_pin": 0
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
         },
         {
             "source_node": 5,
             "source_pin": 3,
             "target_node": 6,
-            "target_pin": 0
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
         },
         {
             "source_node": 6,
             "source_pin": 3,
+            "target_node": 7,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 7,
+            "source_pin": 3,
+            "target_node": 8,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 8,
+            "source_pin": 3,
+            "target_node": 9,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 9,
+            "source_pin": 3,
+            "target_node": 12,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 12,
+            "source_pin": 3,
+            "target_node": 10,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 10,
+            "source_pin": 4,
+            "target_node": 11,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 14,
+            "source_pin": 3,
+            "target_node": 13,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 13,
+            "source_pin": 4,
             "target_node": 1,
-            "target_pin": 0
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 12,
+            "source_pin": 3,
+            "target_node": 14,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 3,
+            "source_pin": 3,
+            "target_node": 16,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 3,
+            "source_pin": 3,
+            "target_node": 17,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 17,
+            "source_pin": 4,
+            "target_node": 15,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
         }
     ]
 }

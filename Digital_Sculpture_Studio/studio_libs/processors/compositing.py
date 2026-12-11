@@ -2799,6 +2799,8 @@ class TemporalColorMapNode(BaseNode):
 
         buf_size = dpg.get_value(self.buf_id)
         mode     = dpg.get_value(self.mode_id)
+        if buf_size is None:
+            return getattr(self, '_last_output', None)
 
         # Store grayscale brightness as float16 — halves RAM vs float32,
         # so you can run a 200-frame buffer for the same cost as a 100-frame one.
@@ -3648,7 +3650,7 @@ class ColorMaxAccumulatorNode(BaseNode):
                                callback=lambda: dpg.set_value(self.bg_color_id, (255, 255, 255, 255)))
                 dpg.add_button(label="Black BG", width=60,
                                callback=lambda: dpg.set_value(self.bg_color_id, (0, 0, 0, 255)))
-            dpg.add_button(label="Reset", callback=self._reset)
+            dpg.add_button(label="Reset", callback=self._reset, tag=self.reset_id)
             dpg.add_text("Frames: 0", tag=self.info_id)
 
         self.add_bypass_control()
@@ -6073,16 +6075,19 @@ class CellularAutomatonNode(BaseNode):
         if self.is_bypassed():
             return input_image
 
-        init_mode  = dpg.get_value(self.init_id)
-        thresh     = float(dpg.get_value(self.thresh_id))
-        cell_size  = max(1, int(dpg.get_value(self.cell_size_id)))
-        influence  = float(dpg.get_value(self.influence_id))
-        iters      = int(dpg.get_value(self.iters_id))
-        decay      = float(dpg.get_value(self.decay_id))
+        _cs = dpg.get_value(self.cell_size_id)
+        if _cs is None:
+            return input_image
+        init_mode  = dpg.get_value(self.init_id)    or "From Input"
+        thresh     = float(dpg.get_value(self.thresh_id)    or 0.35)
+        cell_size  = max(1, int(_cs))
+        influence  = float(dpg.get_value(self.influence_id) or 0.3)
+        iters      = int(dpg.get_value(self.iters_id)       or 3)
+        decay      = float(dpg.get_value(self.decay_id)     or 0.0)
         wrap       = dpg.get_value(self.wrap_id)
-        out_mode   = dpg.get_value(self.out_mode_id)
-        birth      = self._parse_counts(dpg.get_value(self.birth_id))
-        survive    = self._parse_counts(dpg.get_value(self.survive_id))
+        out_mode   = dpg.get_value(self.out_mode_id) or "Binary"
+        birth      = self._parse_counts(dpg.get_value(self.birth_id)    or "3")
+        survive    = self._parse_counts(dpg.get_value(self.survive_id)  or "23")
 
         img = np.clip(input_image, 0, 1).astype(np.float32)
         h, w = img.shape[:2]
@@ -6125,6 +6130,8 @@ class CellularAutomatonNode(BaseNode):
             self._state = np.clip(self._state + born_drive.astype(np.uint8), 0, 1)
             self._state = (self._state & ~death_drive).astype(np.uint8)
 
+        if self._trail is None:
+            self._trail = self._state.astype(np.float32)
         for _ in range(iters):
             self._state = self._ca_step(self._state, birth, survive, wrap)
             if decay > 0:
@@ -6640,3 +6647,124 @@ class ABCompareNode(BaseNode):
             result = a
 
         return result.astype(np.float32)
+
+
+class MaskLogicNode(BaseNode):
+    """
+    Mask Logic (Boolean Operations)
+    --------------------------------
+    Applies pixel-level boolean logic to one or two images. Pixels
+    above the Threshold are treated as TRUE (white); pixels below
+    are treated as FALSE (black). The result is always a clean
+    binary black-and-white mask.
+
+    OPERATIONS:
+      AND  — white only where BOTH A and B are true
+      OR   — white where A or B (or both) are true
+      NOT  — invert A (true becomes false, false becomes true)
+      XOR  — white where A and B differ (exactly one is true)
+      NAND — opposite of AND: white everywhere except where both true
+      NOR  — opposite of OR: white only where both are false
+
+    INPUTS:
+      Input A — required for all operations
+      Input B — needed for AND / OR / XOR / NAND / NOR; ignored for NOT
+
+    OUTPUT:
+      Binary mask: white (1.0) = true, black (0.0) = false
+
+    PARAMETERS:
+      Mode      — which boolean operation to apply
+      Threshold — brightness cutoff for "true". 0.5 means pixels
+                  brighter than 50% grey are treated as true.
+    """
+
+    def build_ui(self):
+        self.input_a_id   = dpg.generate_uuid()
+        self.input_b_id   = dpg.generate_uuid()
+        self.output_id    = dpg.generate_uuid()
+        self.mode_id      = dpg.generate_uuid()
+        self.threshold_id = dpg.generate_uuid()
+
+        self._last_output = None
+
+        # INPUT A
+        with dpg.node_attribute(tag=self.input_a_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Input A")
+
+        # INPUT B
+        with dpg.node_attribute(tag=self.input_b_id, attribute_type=dpg.mvNode_Attr_Input):
+            dpg.add_text("Input B  (not needed for NOT)")
+
+        # CONTROLS
+        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+            dpg.add_text("Boolean Mask Logic")
+            dpg.add_separator()
+            dpg.add_combo(
+                label="Mode",
+                tag=self.mode_id,
+                items=["AND", "OR", "NOT", "XOR", "NAND", "NOR"],
+                default_value="AND",
+                width=130,
+            )
+            dpg.add_slider_float(
+                label="Threshold",
+                tag=self.threshold_id,
+                default_value=0.5,
+                min_value=0.0,
+                max_value=1.0,
+                width=130,
+            )
+
+        self.add_bypass_control()
+
+        # OUTPUT
+        with dpg.node_attribute(tag=self.output_id, attribute_type=dpg.mvNode_Attr_Output):
+            dpg.add_text("Result")
+
+    def process(self, img_a, img_b=None):
+        if self.is_bypassed():
+            return img_a if img_a is not None else self._last_output
+
+        mode  = dpg.get_value(self.mode_id)
+        thresh = float(dpg.get_value(self.threshold_id))
+
+        def binarize(img):
+            if img is None:
+                return None
+            # Images are float32 0-1 RGB — average channels to get luminance
+            gray = np.mean(img, axis=2).astype(np.float32) if img.ndim == 3 else img.astype(np.float32)
+            return gray >= thresh
+
+        m_a = binarize(img_a)
+        m_b = binarize(img_b)
+
+        if mode == "NOT":
+            if m_a is None:
+                return self._last_output
+            result = ~m_a
+        elif mode == "AND":
+            if m_a is None or m_b is None:
+                return self._last_output
+            result = m_a & m_b
+        elif mode == "OR":
+            if m_a is None:
+                return self._last_output
+            result = m_a | m_b if m_b is not None else m_a
+        elif mode == "XOR":
+            if m_a is None or m_b is None:
+                return self._last_output
+            result = m_a ^ m_b
+        elif mode == "NAND":
+            if m_a is None or m_b is None:
+                return self._last_output
+            result = ~(m_a & m_b)
+        else:  # NOR
+            if m_a is None or m_b is None:
+                return self._last_output
+            result = ~(m_a | m_b)
+
+        out = result.astype(np.float32)
+        out3 = np.stack([out, out, out], axis=2)
+        self._last_output = out3
+        return out3

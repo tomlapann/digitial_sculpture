@@ -28,6 +28,72 @@ Before this patch, you were exploring **photography proofs / contact sheets** �
 
 ---
 
+### Headless Batch Runner — 468 Frames in 72 Seconds
+**Date:** 2026-07-23
+**Status:** Working — `run_headless.py` is in the studio folder
+
+**The discovery:** The pipeline can run with no window at all. DearPyGui lets you create a context and run all the node processing without ever showing a screen. Output images save exactly the same way they would in the GUI batch export.
+
+**Performance numbers (Apple Silicon Mac):**
+- 3 pipelines × 156 fern frames = **468 frames in ~72 seconds** running in parallel
+- About **0.3–0.5 seconds per frame** depending on pipeline complexity
+- Coral CA (most expensive — has CellularAutomaton) ran at ~0.46s/frame
+- EdgeScroll and MaskStack chains ran at ~0.29–0.33s/frame
+- All three ran simultaneously with zero interference between them
+
+**Why it matters:** You can queue overnight runs of multiple pipeline settings against the same footage and review everything the next morning in `review_studio.py`. Set it up before bed, wake up to 3–5 different styled outputs.
+
+**How to run it:**
+```bash
+# From the Digital_Sculpture_Studio/ folder:
+python run_headless.py my_workspace.json
+
+# Partial range to test first:
+python run_headless.py my_workspace.json --start 0 --end 20
+
+# Run three in parallel:
+python run_headless.py fern_coral_ca.json &
+python run_headless.py fern_edge_scroll.json &
+python run_headless.py fern_max_accum.json &
+wait
+```
+
+**Output goes to:** `output_data/images/<name>_<timestamp>_seq/`
+Each run gets a new folder — no overwriting.
+
+**Then review with:** `python review_studio.py` — load those folders into panels, scrub all three simultaneously.
+
+---
+
+### Pin Index Rule — Nodes With "Reset on Batch" Push Output to Pin 4
+**Date:** 2026-07-23
+**Context:** Found while building workspace JSON files for the fern experiments
+
+When the session manager reconstructs links from a saved workspace JSON, it finds pins by counting `node_attribute` items on each node. Adding more controls shifts the output pin index:
+
+- **Bypass only** → output at pin index **3** (input=0, params=1, bypass=2, output=3)
+- **Bypass + Reset-on-Batch** → output at pin index **4** (input=0, params=1, bypass=2, batch_reset=3, output=4)
+
+**Nodes at pin 4** (have both bypass + batch reset): `EdgeMagAccumulatorNode`, `GroupedBlendNode`, `EdgeScrollNode`, `MaskStackNode`, `MaxAccumulatorNode`
+
+**Nodes at pin 3** (bypass only): `CropNode`, `BilateralFilterNode`, `MorphNode`, `TimeFeedbackNode`, `InvertNode`, `AutoThresholdNode`
+
+**ImageSequenceNode output is at pin 0** — it has no input pin, so the output is first.
+
+This only matters if you're hand-editing workspace JSON files. In the GUI the node editor handles it automatically.
+
+---
+
+### Fern Timelapse Experiments — Three Styles Run Headless
+**Date:** 2026-07-23
+**Source footage:** `/Users/tomlapann/Desktop/2026-04-20_23-07-35_timelapse` (156 frames)
+**Workspace files:** `fern_coral_ca.json`, `fern_edge_scroll.json`, `fern_max_accum.json`
+**Output:** `output_data/images/fern_coral_ca_*_seq/`, `fern_edge_scroll_*_seq/`, `fern_max_accum_*_seq/`
+
+These are the "Work Flows I Like" pipelines from previous work re-run on fresh fern footage to see how the same pipeline reads on a different subject. The coral CA in particular might be interesting since fern fronds have a structural similarity to coral growth patterns.
+
+---
+
 ### Spatiotemporal Coherence — Tracking Without IDs
 **Date:** March 26, 2026
 **Status:** Idea — not yet tested

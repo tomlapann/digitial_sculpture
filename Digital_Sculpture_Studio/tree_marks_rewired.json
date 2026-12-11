@@ -1,0 +1,337 @@
+{
+ "nodes": [
+  {
+   "type": "ImageViewerNode",
+   "pos": [
+    916,
+    -149
+   ],
+   "label": "Viewer",
+   "values": {
+    "Zoom": 1.1380000114440918,
+    "Picker (click image)": false
+   }
+  },
+  {
+   "type": "ImageSequenceNode",
+   "pos": [
+    -152,
+    180
+   ],
+   "label": "Img Sequence",
+   "values": {
+    "Index": 824,
+    "PLAY": false,
+    "Sync Play (wait for pipeline)": false,
+    "Loop": false,
+    "Ping-Pong": false,
+    "Reset Accumulators on Loop": false,
+    "Loop Count (0=\u221e)": 0,
+    "Step Param on Loop": false,
+    "Node": "",
+    "Param": "",
+    "Start": 0,
+    "Step": 1,
+    "End": 824,
+    "Folder Path": "/Users/tomlapann/Desktop/images:timelapse/2026-06-13_11-52-34_timelapse"
+   }
+  },
+  {
+   "type": "EdgeFinderClassicNode",
+   "pos": [
+    -89,
+    -38
+   ],
+   "label": "Edge Engine",
+   "values": {
+    "Mode": "Sobel (Gradients)",
+    "Val 1  / Threshold": 87,
+    "Val 2  / Min Votes": 0,
+    "Pre-Blur Passes": 0,
+    "Bypass": false
+   }
+  },
+  {
+   "type": "GroupedBlendNode",
+   "pos": [
+    550,
+    300
+   ],
+   "label": "Rolling Average",
+   "values": {
+    "Window Size": 33,
+    "Bypass": false,
+    "Reset on Batch": false
+   }
+  },
+  {
+   "type": "MorphNode",
+   "pos": [
+    348,
+    638
+   ],
+   "label": "Vision Tool",
+   "values": {
+    "Mode": "Dilate (Expand)",
+    "Strength": 5,
+    "Bypass": false
+   }
+  },
+  {
+   "type": "EdgeFinderClassicNode",
+   "pos": [
+    550,
+    64
+   ],
+   "label": "Edge Engine",
+   "values": {
+    "Mode": "Morph Gradient (Outline)",
+    "Val 1  / Threshold": 229,
+    "Val 2  / Min Votes": 22,
+    "Pre-Blur Passes": 5,
+    "Bypass": false
+   }
+  },
+  {
+   "type": "LevelsNode",
+   "pos": [
+    627,
+    -134
+   ],
+   "label": "Levels",
+   "values": {
+    "Black Point": 0.1809999942779541,
+    "White Point": 1.0,
+    "Gamma": 2.4200000762939453,
+    "Bypass": false
+   }
+  },
+  {
+   "type": "EdgeFinderClassicNode",
+   "pos": [
+    286,
+    -222
+   ],
+   "label": "Edge Engine",
+   "values": {
+    "Mode": "Neighbor Vote",
+    "Val 1  / Threshold": 255,
+    "Val 2  / Min Votes": 0,
+    "Pre-Blur Passes": 4,
+    "Bypass": true
+   }
+  },
+  {
+   "type": "MorphNode",
+   "pos": [
+    662,
+    623
+   ],
+   "label": "Vision Tool",
+   "values": {
+    "Mode": "Erode (Shrink)",
+    "Strength": 10,
+    "Bypass": false
+   }
+  },
+  {
+   "type": "MaskStackNode",
+   "pos": [
+    1001,
+    690
+   ],
+   "label": "Mask Stack",
+   "values": {
+    "Threshold": 0.07100000232458115,
+    "Add (Darken)": 0.46000000834465027,
+    "Sub (Return)": 0.9210000038146973,
+    "Gradient Radius": 4.888999938964844,
+    "Bypass": false,
+    "Reset on Batch": false
+   }
+  },
+  {
+   "type": "ImageExporterNode",
+   "pos": [
+    1287,
+    1342
+   ],
+   "label": "Image Exporter",
+   "values": {
+    "Output Subfolder": "pentestingIMG",
+    "Name": "PEN_11",
+    "JPG Quality": 95,
+    "Batch Enabled": false,
+    "Save From Frame": 83
+   }
+  },
+  {
+   "type": "ImageViewerNode",
+   "pos": [
+    1269,
+    481
+   ],
+   "label": "Plot Preview",
+   "values": {
+    "Zoom": 2.0,
+    "Picker (click image)": false
+   }
+  },
+  {
+   "type": "MorphNode",
+   "pos": [
+    549,
+    827
+   ],
+   "label": "Vision Tool",
+   "values": {
+    "Mode": "Blur",
+    "Strength": 11,
+    "Bypass": false
+   }
+  },
+  {
+   "type": "RotateFlipNode",
+   "pos": [
+    944,
+    979
+   ],
+   "label": "Rotate / Flip",
+   "values": {
+    "Angle": 0.0,
+    "Expand Canvas": true,
+    "Bypass": false
+   }
+  },
+  {
+   "type": "PenPathNode",
+   "pos": [
+    1289,
+    732
+   ],
+   "label": "Pen Path (Plotter)",
+   "values": {
+    "Name": "tree_marks",
+    "Outline Threshold": 0.071,
+    "Marks Are Bright": true,
+    "From Frame": 75,
+    "To Frame (-1 = all)": 804,
+    "Every Nth Frame": 8,
+    "Paper": "Letter",
+    "Orientation": "Portrait",
+    "Margin (mm)": 13.999977111816406,
+    "Pen Width (mm)": 0.3499999940395355,
+    "Skip Outlines Under (mm)": 8.0,
+    "Bridge Gaps Up To (mm)": 3.0,
+    "Draw Border": true,
+    "Ride Around Border": true,
+    "Draw Z (mm)": -0.5,
+    "Lift Z (mm)": 0.5,
+    "Draw Feed (mm/min)": 3000.0,
+    "Ride Feed (mm/min)": 6000.0,
+    "Z Feed (mm/min)": 500.0,
+    "Save at End of Batch": false,
+    "Reset on Batch": false,
+    "Bypass": false
+   }
+  }
+ ],
+ "links": [
+  {
+   "source_node": 3,
+   "source_pin": 4,
+   "target_node": 4,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 1,
+   "source_pin": 0,
+   "target_node": 6,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 6,
+   "source_pin": 3,
+   "target_node": 5,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 5,
+   "source_pin": 3,
+   "target_node": 3,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 8,
+   "source_pin": 3,
+   "target_node": 9,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 9,
+   "source_pin": 4,
+   "target_node": 0,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 9,
+   "source_pin": 4,
+   "target_node": 10,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 4,
+   "source_pin": 3,
+   "target_node": 12,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 12,
+   "source_pin": 3,
+   "target_node": 8,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 8,
+   "source_pin": 3,
+   "target_node": 13,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 13,
+   "source_pin": 3,
+   "target_node": 14,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  },
+  {
+   "source_node": 14,
+   "source_pin": 4,
+   "target_node": 11,
+   "target_pin": 0,
+   "source_out": 0,
+   "target_in": 0
+  }
+ ]
+}

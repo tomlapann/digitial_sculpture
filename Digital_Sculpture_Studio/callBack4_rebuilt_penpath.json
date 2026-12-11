@@ -1,0 +1,311 @@
+{
+    "nodes": [
+        {
+            "type": "ImageViewerNode",
+            "pos": [
+                1001,
+                196
+            ],
+            "label": "Viewer",
+            "values": {
+                "Zoom": 2.0,
+                "Picker (click image)": false
+            }
+        },
+        {
+            "type": "ImageSequenceNode",
+            "pos": [
+                185,
+                165
+            ],
+            "label": "Img Sequence",
+            "values": {
+                "Index": 0,
+                "PLAY": false,
+                "Sync Play (wait for pipeline)": false,
+                "Loop": false,
+                "Ping-Pong": false,
+                "Reset Accumulators on Loop": false,
+                "Loop Count (0=\u221e)": 0,
+                "Step Param on Loop": false,
+                "Node": "",
+                "Param": "",
+                "Start": 0,
+                "Step": 1,
+                "End": 83,
+                "Folder Path": "/Users/tomlapann/Library/CloudStorage/GoogleDrive-tomlapann@gmail.com/My Drive/Agent Image/projects/Bedroom Wall Shadows/images"
+            }
+        },
+        {
+            "type": "EdgeFinderClassicNode",
+            "pos": [
+                486,
+                -33
+            ],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Sobel (Gradients)",
+                "Val 1  / Threshold": 87,
+                "Val 2  / Min Votes": 0,
+                "Pre-Blur Passes": 0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "GroupedBlendNode",
+            "pos": [
+                509,
+                258
+            ],
+            "label": "Rolling Average",
+            "values": {
+                "Window Size": 7,
+                "Bypass": false,
+                "Reset on Batch": false
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [
+                460,
+                471
+            ],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Dilate (Expand)",
+                "Strength": 5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeFinderClassicNode",
+            "pos": [
+                1088,
+                -52
+            ],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Morph Gradient (Outline)",
+                "Val 1  / Threshold": 255,
+                "Val 2  / Min Votes": 0,
+                "Pre-Blur Passes": 0,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "LevelsNode",
+            "pos": [
+                822,
+                -29
+            ],
+            "label": "Levels",
+            "values": {
+                "Black Point": 0.0,
+                "White Point": 0.8529999852180481,
+                "Gamma": 0.8059999942779541,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "EdgeFinderClassicNode",
+            "pos": [
+                1415,
+                -51
+            ],
+            "label": "Edge Engine",
+            "values": {
+                "Mode": "Neighbor Vote",
+                "Val 1  / Threshold": 255,
+                "Val 2  / Min Votes": 0,
+                "Pre-Blur Passes": 4,
+                "Bypass": true
+            }
+        },
+        {
+            "type": "MorphNode",
+            "pos": [
+                647,
+                468
+            ],
+            "label": "Vision Tool",
+            "values": {
+                "Mode": "Erode (Shrink)",
+                "Strength": 5,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "MaskStackNode",
+            "pos": [
+                878,
+                470
+            ],
+            "label": "Mask Stack",
+            "values": {
+                "Threshold": 0.08699999749660492,
+                "Add (Darken)": 0.24199999868869781,
+                "Sub (Return)": 0.019999999552965164,
+                "Gradient Radius": 1.777999997138977,
+                "Bypass": false,
+                "Reset on Batch": false
+            }
+        },
+        {
+            "type": "ImageExporterNode",
+            "pos": [
+                802,
+                754
+            ],
+            "label": "Image Exporter",
+            "values": {
+                "Output Subfolder": "",
+                "Name": "callBack4_rebuilt",
+                "JPG Quality": 95,
+                "Batch Enabled": true,
+                "Save From Frame": 83
+            }
+        },
+        {
+            "type": "PenPathNode",
+            "pos": [
+                1180,
+                420
+            ],
+            "label": "Pen Path (Plotter)",
+            "values": {
+                "Name": "callBack4_plot",
+                "Outline Threshold": 0.08699999749660492,
+                "Marks Are Bright": true,
+                "From Frame": 0,
+                "To Frame (-1 = all)": 83,
+                "Every Nth Frame": 1,
+                "Paper": "12 x 18 in",
+                "Orientation": "Landscape",
+                "Margin (mm)": 20.0,
+                "Pen Width (mm)": 0.3499999940395355,
+                "Skip Outlines Under (mm)": 8.0,
+                "Bridge Gaps Up To (mm)": 3.0,
+                "Draw Border": true,
+                "Ride Around Border": true,
+                "Draw Z (mm)": -0.5,
+                "Lift Z (mm)": 0.5,
+                "Draw Feed (mm/min)": 3000.0,
+                "Ride Feed (mm/min)": 6000.0,
+                "Z Feed (mm/min)": 500.0,
+                "Save at End of Batch": true,
+                "Reset on Batch": false,
+                "Bypass": false
+            }
+        },
+        {
+            "type": "ImageViewerNode",
+            "pos": [
+                1500,
+                420
+            ],
+            "label": "Plot Preview",
+            "values": {
+                "Zoom": 1.0,
+                "Picker (click image)": false
+            }
+        }
+    ],
+    "links": [
+        {
+            "source_node": 1,
+            "source_pin": 0,
+            "target_node": 2,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 3,
+            "source_pin": 4,
+            "target_node": 4,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 1,
+            "source_pin": 0,
+            "target_node": 6,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 6,
+            "source_pin": 3,
+            "target_node": 5,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 5,
+            "source_pin": 3,
+            "target_node": 7,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 5,
+            "source_pin": 3,
+            "target_node": 3,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 4,
+            "source_pin": 3,
+            "target_node": 8,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 8,
+            "source_pin": 3,
+            "target_node": 9,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 9,
+            "source_pin": 4,
+            "target_node": 0,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 9,
+            "source_pin": 4,
+            "target_node": 10,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 8,
+            "source_pin": 3,
+            "target_node": 11,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        },
+        {
+            "source_node": 11,
+            "source_pin": 4,
+            "target_node": 12,
+            "target_pin": 0,
+            "source_out": 0,
+            "target_in": 0
+        }
+    ]
+}

@@ -43,22 +43,24 @@ class MorphNode(BaseNode):
 
     def process(self, input_image):
         if input_image is None: return None
-        
-        mode = dpg.get_value(self.mode_id)
+
+        mode     = dpg.get_value(self.mode_id)
         strength = dpg.get_value(self.iter_id)
-        
-        kernel = np.ones((3,3), np.uint8)
-        # Convert float (0.0-1.0) to int (0-255) for OpenCV
+        if mode is None or strength is None:
+            return input_image
+
+        kernel    = np.ones((3,3), np.uint8)
         img_uint8 = (input_image * 255).astype(np.uint8)
+        result    = img_uint8  # default: pass through unchanged
 
         if mode == "Dilate (Expand)":
             result = cv2.dilate(img_uint8, kernel, iterations=strength)
         elif mode == "Erode (Shrink)":
             result = cv2.erode(img_uint8, kernel, iterations=strength)
         elif mode == "Blur":
-            k_size = (strength * 2) + 1 
+            k_size = (strength * 2) + 1
             result = cv2.GaussianBlur(img_uint8, (k_size, k_size), 0)
-            
+
         return result.astype(np.float32) / 255.0
 
 # --- TOOL 2: AUTO-THRESHOLD (The Smart Node) ---
@@ -2448,10 +2450,13 @@ class EdgeGravityNode(BaseNode):
             R, G, B = img[:,:,0], img[:,:,1], img[:,:,2]
             edge = 0.299*R + 0.587*G + 0.114*B
 
-        strength = float(dpg.get_value(self.strength_id))
-        magnet   = max(float(dpg.get_value(self.magnet_id)), 1.0)
-        thresh   = float(dpg.get_value(self.thresh_id))
-        iters    = int(dpg.get_value(self.iters_id))
+        _s = dpg.get_value(self.strength_id)
+        if _s is None:
+            return input_image
+        strength = float(_s)
+        magnet   = max(float(dpg.get_value(self.magnet_id) or 30.0), 1.0)
+        thresh   = float(dpg.get_value(self.thresh_id)   or 0.1)
+        iters    = int(dpg.get_value(self.iters_id)      or 1)
 
         if strength < 0.01:
             return img.astype(np.float32)
@@ -2483,9 +2488,9 @@ class EdgeGravityNode(BaseNode):
                                 cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
 
         # Color effect — darken at edges and/or wash out the centre.
-        deepen    = float(dpg.get_value(self.deepen_id))
-        fade      = float(dpg.get_value(self.fade_id))
-        ramp_mode = dpg.get_value(self.ramp_mode_id)
+        deepen    = float(dpg.get_value(self.deepen_id)   or 0.0)
+        fade      = float(dpg.get_value(self.fade_id)     or 0.0)
+        ramp_mode = dpg.get_value(self.ramp_mode_id) or "Watercolor Ramp"
 
         if deepen > 0.0 or fade > 0.0:
             # edge_prox: 1 at boundary, 0 deep inside (same decay as the warp)
