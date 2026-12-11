@@ -1,0 +1,57 @@
+74 nodes tested. 16 crash on something, 23 give odd output.
+
+CRASHES
+  EdgeGravityNode              inputs of different sizes  ValueError: operands could not be broadcast together with shapes (240,320) (180,260)    [studio_libs/processors/vision.py:2482]
+  EdgeScrollNode               grey 2-D                   IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed   [studio_libs/processors/compositing.py:817]
+  MaskStackNode                grey 2-D                   IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed   [studio_libs/processors/compositing.py:1067]
+  BrightnessAccumulatorNode    grey 2-D                   IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed   [studio_libs/processors/compositing.py:1525]
+  SequentialStitchNode         grey 2-D                   IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed   [studio_libs/processors/compositing.py:1740]
+  ColorMaskNode                grey 2-D                   IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed   [studio_libs/processors/compositing.py:2183]
+  TemporalVarianceNode         size change                ValueError: all input arrays must have the same shape   [studio_libs/processors/compositing.py:2720]
+  TemporalVarianceNode         grey 2-D                   ValueError: all input arrays must have the same shape   [studio_libs/processors/compositing.py:2720]
+  TemporalVarianceNode         black                      ValueError: all input arrays must have the same shape   [studio_libs/processors/compositing.py:2720]
+  TemporalVarianceNode         white                      ValueError: all input arrays must have the same shape   [studio_libs/processors/compositing.py:2720]
+  TemporalColorMapNode         size change                ValueError: operands could not be broadcast together with shapes (240,320,1) (3,) (180,260,3)    [studio_libs/processors/compositing.py:2844]
+  TemporalColorMapNode         grey 2-D                   ValueError: operands could not be broadcast together with shapes (180,260,1) (3,) (240,320,3)    [studio_libs/processors/compositing.py:2844]
+  TemporalColorMapNode         black                      ValueError: operands could not be broadcast together with shapes (180,260,1) (3,) (240,320,3)    [studio_libs/processors/compositing.py:2844]
+  TemporalColorMapNode         white                      ValueError: operands could not be broadcast together with shapes (180,260,1) (3,) (240,320,3)    [studio_libs/processors/compositing.py:2844]
+  ColorBleedNode               inputs of different sizes  ValueError: operands could not be broadcast together with shapes (240,320,3) (180,260,1)    [studio_libs/processors/compositing.py:3437]
+  CLAHENode                    grey 2-D                   error: OpenCV(4.13.0) /Users/xperience/GHA-OpenCV-Python/_work/opencv-python/opencv-python/opencv/modules/imgproc/src/color.sim   [studio_libs/processors/compositing.py:5459]
+  WatershedNode                grey 2-D                   error: OpenCV(4.13.0) /Users/xperience/GHA-OpenCV-Python/_work/opencv-python/opencv-python/opencv/modules/imgproc/src/color.sim   [studio_libs/processors/compositing.py:5555]
+  KMeansQuantizeNode           grey 2-D                   ValueError: cannot reshape array of size 76800 into shape (240,320,3)   [studio_libs/processors/compositing.py:5697]
+  FFTSpectrumNode              grey 2-D                   error: OpenCV(4.13.0) /Users/xperience/GHA-OpenCV-Python/_work/opencv-python/opencv-python/opencv/modules/imgproc/src/color.sim   [studio_libs/processors/compositing.py:5785]
+  ToneBandNode                 grey 2-D                   IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed   [studio_libs/processors/compositing.py:5903]
+  MaskLogicNode                inputs of different sizes  ValueError: operands could not be broadcast together with shapes (240,320) (180,260)    [studio_libs/processors/compositing.py:6749]
+  ImageToPointCloudNode        grey 2-D inputs            IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed   [studio_libs/processors/geometry.py:107]
+
+ODD OUTPUT
+  MorphNode                    2-D output             on: grey 2-D
+  TimeFeedbackNode             2-D output             on: grey 2-D
+  CropNode                     2-D output             on: grey 2-D
+  InvertNode                   2-D output             on: grey 2-D
+  LevelsNode                   2-D output             on: grey 2-D
+  BilateralFilterNode          2-D output             on: grey 2-D
+  DownsampleNode               2-D output             on: grey 2-D
+  UpscaleNode                  2-D output             on: grey 2-D
+  FrameCapNode                 2-D output             on: grey 2-D
+  FrameRampNode                2-D output             on: grey 2-D
+  PhotoAdjustNode              2-D output             on: grey 2-D
+  RotateFlipNode               2-D output             on: grey 2-D
+  EdgeMagAccumulatorNode       values -0.38..1.00     on: color again
+  DecayAccumulatorNode         2-D output             on: grey 2-D
+  RandomTileBlendNode          2-D output             on: grey 2-D
+  FrameFilterNode              returned None          on: color again
+  FrameFilterNode              2-D output             on: grey 2-D
+  SnapshotContactSheetNode     returned None          on: only first input
+  SnapshotContactSheetNode     2-D output             on: grey 2-D inputs
+  MaskRemapNode                2-D output             on: grey 2-D inputs
+  SelectiveFocusNode           2-D output             on: grey 2-D inputs
+  ParamAnimNode                2-D output             on: grey 2-D
+  HueBandNode                  2-D output             on: black, color, color again, grey 2-D, size change, white
+  ImageMathNode                2-D output             on: grey 2-D inputs
+  ImageToPointCloudNode        dtype float64          on: all inputs, all inputs, next frame, inputs of different sizes, only first input
+  ImageToPointCloudNode        values 0.00..319.00    on: all inputs, all inputs, next frame, inputs of different sizes, only first input
+  ImageToPointCloudNode        2-D output             on: all inputs, all inputs, next frame, inputs of different sizes, only first input
+
+SLOW (> 0.3s on one 972x1296 frame)
+  MultiScaleRetinexNode        1.14s
